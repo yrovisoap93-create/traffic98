@@ -84,6 +84,7 @@ check(handoffs.filter((h) => h.same).length >= 0.85 * handoffs.length, 'handoff 
 check(SW.collisions === 0, `twin sim collisions ${SW.collisions}`);
 check(SW.boxConflicts === 0, `twin sim crossing conflicts ${SW.boxConflicts}`);
 console.log(`       camera-vs-sim junction mismatches (reality disagreed with sim traffic): ${SW.camConflicts || 0} steps`);
-check(SW.cars.filter((c) => c.ext).every((c) => { const p = N.edgePoint(net.edges[c.route[c.ri]], c.s); return W.inView(view, p.x, p.y, -20); }),
+// measured at the car's centre: that is the point the tracker follows and the twin releases on (front bumper can poke out)
+check(SW.cars.filter((c) => c.ext).every((c) => { const p = N.edgePoint(net.edges[c.route[c.ri]], Math.max(0, c.s - c.len / 2)); return W.inView(view, p.x, p.y, -20); }),
   'camera-driven cars only exist inside the view');
 process.exit(fail ? 1 : 0);

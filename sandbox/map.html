@@ -170,7 +170,8 @@ const esc = (t) => String(t).replace(/[&<>"']/g, (ch) => '&#' + ch.charCodeAt(0)
 const AERIAL = 'https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VBMP_Imagery/MostRecentImagery_WGS/MapServer/tile/{z}/{y}/{x}';
 const CAUSE_COLORS = { none: '#3cb44b', 'red light': '#e6194b', 'junction wait': '#f58231', 'car-following': '#ffe119', other: '#911eb4' };
 
-let A = null, S = null, running = true, simSpeed = 5;   // A = loaded area {name, base, net, osm, buildings}
+let A = null, S = null, running = true, simSpeed = 5;
+const INSIDE = 0.5;   // share of trips starting inside the map (driveways, lots), not at its edge   // A = loaded area {name, base, net, osm, buildings}
 
 // ---------- map ----------
 const map = new maplibregl.Map({
@@ -201,7 +202,10 @@ map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left')
 
 const FC = (features) => ({ type: 'FeatureCollection', features });
 
-map.on('load', () => {
+// 'style.load', not 'load': 'load' waits for every aerial tile, which on a slow connection can take long enough
+// that the user clicks first and the road layers don't exist yet
+let mapReadyFn; const mapReady = new Promise((r) => { mapReadyFn = r; });
+map.once('style.load', () => {
   map.addSource('roads', { type: 'geojson', data: FC([]) });
   map.addSource('bld', { type: 'geojson', data: FC([]) });
   map.addSource('cars', { type: 'geojson', data: FC([]) });
@@ -235,6 +239,7 @@ map.on('load', () => {
   map.on('mouseleave', 'jn', () => { map.getCanvas().style.cursor = ''; });
   loadArea(T98_SAMPLE);
   requestAnimationFrame(frame);
+  mapReadyFn();
 });
 
 // ---------- area ----------
@@ -242,6 +247,10 @@ function loadArea(d) {
   const base = osmToBase(d.osm, d.bbox);
   const net = buildNet(base);
   A = { name: d.name, base, net, net0: net, edits: [], proj: base.proj };
+  // demand scales with the amount of road: the Traffic slider means "as busy as Old Town Fairfax at this setting"
+  // (~21 km of road there). Bigger area = more cars, else a 300 km network is a few cars lost in it.
+  A.km = net.list.reduce((s, e) => s + e.len, 0) / 1000;
+  A.scale = Math.max(1, A.km / 21);
   closeProps();
   // static road lines (one per OSM direction pair, drawn once; color comes from feature-state)
   const feats = [], seen = new Set();
@@ -266,6 +275,7 @@ function loadArea(d) {
     A.jname[j] = names.slice(0, 2).join(' & ') || 'unnamed junction';
   }
   $('title').textContent = 'Traffic98 - ' + d.name;
+  vphOut();
   drawEdits();
   reset();
 }
@@ -443,7 +453,7 @@ function testFix() {
   try { after = buildNet(A.base, draft); } catch (err) { $('abBox').hidden = false; $('abTable').innerHTML = ''; $('abVerdict').textContent = 'Can\'t build that: ' + err.message; return; }
   if (abRun) abRun.stop = true;
   const job = (abRun = { stop: false });
-  const opt = { vph: S.vph, minutes: 15, warm: 5, seeds: [1, 2, 3], node: sel };
+  const opt = { vph: S.vph, minutes: 15, warm: 5, seeds: [1, 2, 3], node: sel, maxCars: S.maxCars, inside: INSIDE };
   const gens = [runScenario(buildNet(A.base, A.edits), opt), runScenario(after, opt)], res = [];
   $('abBox').hidden = false; $('abTable').innerHTML = ''; $('abVerdict').textContent = `Running 2 x 3 runs of 20 min at ${opt.vph} veh/h...`;
   $('pTest').disabled = true;
@@ -485,7 +495,9 @@ function showAB([a, b], draft) {
 function reset() {
   if (window.twinReset) twinReset();
   S = createNetSim(A.net, { seed: 1 });
-  S.vph = +$('vph').value;
+  S.vph = Math.round(+$('vph').value * A.scale);
+  S.maxCars = Math.max(600, Math.round(30 * A.km));
+  fillRoads(S, S.vph, S.maxCars);   // start busy, not empty: no minutes of waiting for cars to drive in from the edge
   lastDiag = -99;
 }
 
@@ -569,7 +581,7 @@ function drawDiag() {
 function drawStatus() {
   const st = netStats(S), t = Math.floor(S.t);
   $('sCars').textContent = `${st.n} cars`;
-  $('sTime').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  $('sTime').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` + (running && S.rate < simSpeed * 0.8 ? ` (${S.rate.toFixed(1)}x, max)` : '');
   $('sMean').textContent = `${(st.mean * MS2KMH).toFixed(0)} km/h avg`;
   const bad = S.collisions + S.boxConflicts;
   $('sOk').textContent = bad ? `${S.collisions} hits / ${S.boxConflicts} conflicts` : `${S.done} trips done`;
@@ -592,7 +604,12 @@ function frame(now) {
     if (running) {
       const n = Math.round((dtw * simSpeed) / S.p.dt + (S.carry || 0));
       S.carry = (dtw * simSpeed) / S.p.dt + (S.carry || 0) - n;
-      for (let i = 0; i < n; i++) { spawnTick(S, S.vph); stepNet(S); if (window.twinStep) twinStep(); if (i % 5 === 0) sampleRoads(); }
+      // time budget: a big busy map can't always keep up with the speed setting. Then run as fast as it can and
+      // say so (status bar), instead of freezing the page trying to catch up
+      const t0 = performance.now(); let i = 0;
+      for (; i < n && performance.now() - t0 < 30; i++) { spawnTick(S, S.vph, S.maxCars, INSIDE); stepNet(S); if (window.twinStep) twinStep(); if (i % 5 === 0) sampleRoads(); }
+      if (i < n) S.carry = 0;   // fell behind: drop the backlog
+      S.rate = 0.9 * (S.rate ?? simSpeed) + 0.1 * (dtw > 0 ? (i * S.p.dt) / dtw : simSpeed);
     }
     drawCars();
     if (now - roadT > 1000) { roadT = now; drawRoads(); drawStatus(); if (S.t - lastDiag > 5) { lastDiag = S.t; drawDiag(); } }
@@ -604,7 +621,7 @@ function frame(now) {
 $('run').onclick = () => { running = !running; $('run').textContent = running ? 'Pause' : 'Run'; };
 $('speed').onchange = () => { simSpeed = +$('speed').value; };
 $('reset').onclick = () => reset();
-const vphOut = () => { $('vphO').textContent = $('vph').value + ' veh/h'; if (S) S.vph = +$('vph').value; };
+const vphOut = () => { const v = Math.round(+$('vph').value * (A ? A.scale : 1)); $('vphO').textContent = v + ' veh/h'; if (S) S.vph = v; };
 $('vph').oninput = vphOut; vphOut();
 $('colorBy').onchange = drawLegend; drawLegend();
 $('vAerial').onchange = () => { for (const l of ['world', 'aerial']) map.setLayoutProperty(l, 'visibility', $('vAerial').checked ? 'visible' : 'none'); };
@@ -641,19 +658,24 @@ $('undoAll').onclick = () => { A.edits = []; closeProps(); rebuild(); };
 // "Simulate this view": fetch the roads + buildings inside the current view from OSM (works anywhere OSM does)
 $('here').onclick = async () => {
   const b = map.getBounds(), c = map.getCenter();
-  // keep it to a neighbourhood: clamp the box to ~1.2 x 0.9 km around the center
-  const dLat = Math.min((b.getNorth() - b.getSouth()) / 2, 0.004), dLon = Math.min((b.getEast() - b.getWest()) / 2, 0.007);
-  const bbox = [c.lat - dLat, c.lng - dLon, c.lat + dLat, c.lng + dLon].map((v) => +v.toFixed(5));
+  // up to ~5 x 5 km around the center (a small town / a slice of a city); zoom in for a neighbourhood
+  const dLat = Math.min((b.getNorth() - b.getSouth()) / 2, 0.0225), dLon = Math.min((b.getEast() - b.getWest()) / 2, 0.029);
+  const bbox = [c.lat - dLat, c.lng - dLon, c.lat + dLat, c.lng + dLon].map((v) => +v.toFixed(4));
+  const km2 = (2 * dLat * 110.6) * (2 * dLon * 111.3 * Math.cos((c.lat * Math.PI) / 180));
   $('busy').hidden = false; $('busyMsg').textContent = 'Loading roads from OpenStreetMap...';
   try {
-    const q = osmQuery(bbox).replace('out body;', 'out body;way["building"](' + bbox.join(',') + ');out geom;');
-    const osm = await overpass(q);
+    const t0 = performance.now();
+    const osm = await overpass(bbox, km2 < 4);   // buildings only for a neighbourhood: thousands of them otherwise
+    console.log(`OSM ${km2.toFixed(1)} km2: ${osm.elements.length} elements in ${(performance.now() - t0).toFixed(0)} ms${osm.cached ? ' (cache)' : ''}`);
+    $('busyMsg').textContent = 'Building the road network...';
+    await new Promise((r) => setTimeout(r, 0));
     const roads = { elements: osm.elements.filter((e) => e.type === 'node' || (e.tags && e.tags.highway)) };
     const buildings = osm.elements.filter((e) => e.type === 'way' && e.tags && e.tags.building && e.geometry).map((w) => ({
       h: +(w.tags.height || '').split(' ')[0] || (+w.tags['building:levels'] || 0) * 3.2 || (w.tags.building === 'house' ? 7 : 8),
       r: w.geometry.map((p) => [p.lon, p.lat]) }));
     const nRoads = roads.elements.filter((e) => e.type === 'way').length;
     if (nRoads < 3) throw new Error('No drivable roads in this view.');
+    await mapReady;   // clicked before the map finished starting up: wait, don't fail
     loadArea({ name: `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`, bbox, osm: roads, buildings });
   } catch (err) {
     console.error(err); window.lastLoadError = String(err && err.stack || err);
@@ -663,19 +685,23 @@ $('here').onclick = async () => {
   }
   $('busy').hidden = true;
 };
-async function overpass(q) {
-  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-  let last;
-  for (let i = 0; i < 4; i++) {
-    try {
-      const r = await fetch(hosts[i % hosts.length] + '?data=' + encodeURIComponent(q));
-      if (r.ok) { const j = await r.json(); if (j.elements) return j; }
-      last = new Error('OpenStreetMap server busy (' + r.status + ')');
-    } catch (e) { last = e; }
-    $('busyMsg').textContent = 'Server busy, retrying...';
-    await new Promise((res) => setTimeout(res, 2000 * (i + 1)));
-  }
-  throw last;
+// roads (+ buildings) for a box. Through serve.js: it races the Overpass mirrors and keeps a disk copy, so
+// loading the same place again is instant. Opened without serve.js: straight to Overpass (POST, mirrors raced).
+async function overpass(bbox, bld) {
+  try {
+    const r = await fetch(`osm?bbox=${bbox.join(',')}&bld=${bld ? 1 : 0}`);
+    if (r.ok) { const j = await r.json(); j.cached = r.headers.get('X-Cache') === 'hit'; return j; }
+    if (r.status !== 404) throw new Error((await r.text()) || 'HTTP ' + r.status);
+  } catch (e) { if (location.protocol !== 'file:' && !/Failed to fetch/.test(e.message)) throw e; }
+  let q = osmQuery(bbox);
+  if (bld) q = q.replace('out body;', 'out body;way["building"](' + bbox.join(',') + ');out geom;');
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  return Promise.any(hosts.map(async (h) => {
+    const r = await fetch(h, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    const j = r.ok ? await r.json().catch(() => null) : null;
+    if (!j || !j.elements) throw new Error('OpenStreetMap server busy (' + r.status + ')');
+    return j;
+  })).catch((e) => { throw e.errors ? e.errors[0] : e; });
 }
 
 // draggable Win98 windows

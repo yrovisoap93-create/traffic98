@@ -72,10 +72,14 @@ function buildNet(base, edits = []) {
     edges[e.id] = e; outs[e.from].push(e.id); ins[e.to].push(e.id);
   }
   // junction = node touching more than 2 other nodes (a two-way street's shape point touches 2, so it isn't one)
-  const deg = {};
-  for (const id in nodes) deg[id] = new Set([...ins[id].map((e) => edges[e].from), ...outs[id].map((e) => edges[e].to)]).size;
+  const deg = {}, roads = {};
+  for (const id in nodes) {
+    deg[id] = new Set([...ins[id].map((e) => edges[e].from), ...outs[id].map((e) => edges[e].to)]).size;
+    // two roads can run between the same pair of nodes, so also count roads (an f/r pair is one road)
+    roads[id] = new Set([...ins[id], ...outs[id]].map((e) => e.replace(/[fr]$/, ''))).size;
+  }
   // ...or where more lanes come in than go out (a merge: one-way joins, or a road closure turning a bend into one)
-  const junctions = new Set(Object.keys(nodes).filter((id) => ins[id].length && (deg[id] > 2 || ins[id].length > outs[id].length)));
+  const junctions = new Set(Object.keys(nodes).filter((id) => ins[id].length && (deg[id] > 2 || roads[id] > 2 || ins[id].length > outs[id].length)));
 
   // Movement conflicts: every lane end at a junction is a point on a circle around the node. Right-hand traffic:
   // the inbound lane sits just counter-clockwise of the road's direction, the outbound lane just clockwise.
@@ -157,12 +161,12 @@ function movesConflict(net, node, i1, o1, i2, o2) {
 
 // turn angle (radians, + = left) going from edge i into edge o
 function turnAngle(net, i, o) {
-  const key = i + '>' + o;
-  if (!(key in net.turnCache)) {
+  const m = (net.turnCache[i] ||= {});   // nested, so no key string is built per call (hot path)
+  if (m[o] === undefined) {
     const hin = edgeDir(net.edges[i], true) + Math.PI, hout = edgeDir(net.edges[o], false);
-    net.turnCache[key] = Math.atan2(Math.sin(hout - hin), Math.cos(hout - hin));
+    m[o] = Math.atan2(Math.sin(hout - hin), Math.cos(hout - hin));
   }
-  return net.turnCache[key];
+  return m[o];
 }
 
 // 'G' | 'Y' | 'R' for an approach, or null if the junction has no signal
@@ -296,12 +300,12 @@ function netLeaderOf(S, c) {
 }
 
 // first junction ahead within the approach zone: {node, dist (front bumper to node), inEdge, outEdge}
-function junctionAhead(S, c) {
+function junctionAhead(S, c, skip = 0) {   // skip = how many junctions to look past (1 = the one after next)
   const net = S.net;
   let e = edgeOf(c), dist = net.edges[e].len - c.s;
   for (let j = 1; dist < S.p.approach; j++) {
     const to = net.edges[e].to, nx = nextEdge(c, j);
-    if (net.junctions.has(to) && nx) return { node: to, dist, inEdge: e, outEdge: nx };
+    if (net.junctions.has(to) && nx && skip-- === 0) return { node: to, dist, inEdge: e, outEdge: nx };
     if (!nx) return null;
     e = nx; dist += net.edges[e].len;
   }
@@ -333,7 +337,7 @@ function mayEnter(S, c, J) {
   // only the FRONT car of each other approach matters: a car stuck behind it can't enter anyway, and letting
   // a queued car's claim block others deadlocks the junction
   const head = {};
-  for (const o of S.cars) {   // shortcut: O(cars) per approaching car; index claims per node when networks get big
+  for (const o of S.claimAt[J.node] || []) {   // cars that claimed this junction (index built in stepNet)
     const k = o.claim;
     if (o === c || !k || k.node !== J.node || k.inEdge === J.inEdge || k.inside || (k.red && !k.go)) continue;
     if (!head[k.inEdge] || k.dist < head[k.inEdge].claim.dist) head[k.inEdge] = o;
@@ -361,11 +365,15 @@ const camFresh = (S, c) => !!c.ext || (c.freedAt !== undefined && S.t - c.freedA
 function stepNet(S) {
   const p = S.p, dt = p.dt, net = S.net;
   const roots = [];
+  // junction -> cars holding a claim on it; a claim made this step is appended, a stale entry fails k.node below
+  S.claimAt = {};
+  const index = (c) => (S.claimAt[c.claim.node] ||= []).push(c);
+  for (const c of S.cars) if (c.claim) index(c);
   for (const c of S.cars) {
     // c.ext = a real car tracked on a camera (twin.js): position/speed come from the video, not from a driver model
     if (c.ext) {   // it still announces where it's going, so simulated cars yield to it at the junction ahead
       const J = junctionAhead(S, c);
-      if (J) c.claim = { node: J.node, inEdge: J.inEdge, outEdge: J.outEdge, t: S.t, go: true, inside: c.claim?.node === J.node && c.claim.inside, dist: J.dist };
+      if (J) { const was = c.claim?.node; c.claim = { node: J.node, inEdge: J.inEdge, outEdge: J.outEdge, t: S.t, go: true, inside: was === J.node && c.claim.inside, dist: J.dist }; if (was !== J.node) index(c); }
       c.acc = 0; roots.push([c, 'none', null]); continue;
     }
     const d = nDrv(S, c);
@@ -387,7 +395,7 @@ function stepNet(S) {
 
     const J = junctionAhead(S, c);
     if (J) {
-      if (!c.claim || c.claim.node !== J.node) c.claim = { node: J.node, inEdge: J.inEdge, outEdge: J.outEdge, t: S.t, go: false, inside: false };
+      if (!c.claim || c.claim.node !== J.node) { c.claim = { node: J.node, inEdge: J.inEdge, outEdge: J.outEdge, t: S.t, go: false, inside: false }; index(c); }
       c.claim.dist = J.dist;
       const bx = boxOf(S, J.node), stopAt = J.dist - bx / 2 - 0.5;   // stop line
       const edge = J.dist - bx / 2, sig = signalState(S, J.node, J.inEdge);
@@ -395,8 +403,11 @@ function stepNet(S) {
       // re-checked every step until inside: a box that fills up (spillback) stops anyone who can still stop
       // before the box edge with hard (not emergency) braking
       if (!c.claim.inside) {
-        const mustGo = c.v > 0.5 && edge < (c.v * c.v) / (2 * 6);
-        if (sig === 'R') { c.claim.go = mustGo; if (mustGo && !c.claim.ran) { c.claim.ran = true; S.redRuns++; } }
+        // (+1: a slow car that crept up to 1 m over the line can still stop there, same tolerance as the box check)
+        const mustGo = c.v > 0.5 && edge + 1 < (c.v * c.v) / (2 * 6);
+        // on red a car may only CONTINUE a commitment it already had; a car that was stopping and creeps over the
+        // line must not newly commit (cross traffic already has green)
+        if (sig === 'R') { c.claim.go = c.claim.go && mustGo; if (c.claim.go && !c.claim.ran) { c.claim.ran = true; S.redRuns++; } }
         // shortcut: one comfortable-stop rule for yellow; per-driver yellow aggressiveness comes with driver traits
         else if (sig === 'Y') c.claim.go = c.claim.go && edge < (c.v * c.v) / (2 * 3);
         else c.claim.go = mustGo || mayEnter(S, c, J);
@@ -406,6 +417,13 @@ function stepNet(S) {
         if (a2 < acc) { acc = a2; why = sig === 'R' || sig === 'Y' ? 'signal' : 'junction'; at = J.node; lead = null; }
         if (c.v < 0.5) S.waits++;
       } else {
+        // junctions close together: I can only claim the next one once I'm past this one, so cross this one slow
+        // enough to still stop at the next stop line (else a fast car is committed by physics before it may ask)
+        const J2 = junctionAhead(S, c, 1);
+        if (J2 && J2.node !== J.node) {
+          const a3 = nIdm(ov, ov, J2.dist - boxOf(S, J2.node) / 2 - 0.5 + myMoved, d.v0, d.T, 0.5, d.a, d.b);
+          if (a3 < acc) { acc = a3; why = 'junction'; at = J2.node; lead = null; }
+        }
         // take turns at turning speed (~25 km/h for a gentle turn, ~15 km/h for a right angle)
         const ta = Math.abs(turnAngle(net, J.inEdge, J.outEdge));
         if (ta > 0.5) {
@@ -453,19 +471,23 @@ function stepNet(S) {
     const LD = netLeaderOf(S, c);
     // a car that just turned in from a side road still has its rear on that road, not on my path
     const fromSide = LD && c.idx === 0 && LD.L.s < LD.L.len && LD.L.route[LD.L.ri - 1] !== edgeOf(c);
-    // overlaps involving a camera-tracked car are measurement noise (a detection jumps), not an engine bug
-    if (LD && LD.gap < -0.05 && !fromSide && !c.ext && !LD.L.ext) {
+    // overlaps involving a camera-tracked car (or one handed off <5 s ago, placed where the camera last saw it) are
+    // measurement noise, not an engine bug: same rule as the box check. The overlap is still resolved below.
+    const noise = camFresh(S, c) || (LD && camFresh(S, LD.L));
+    if (LD && LD.gap < -0.05 && !fromSide && (c.ext || LD.L.ext || noise)) { if (noise && !c.ext && !LD.L.ext && c.idx > 0) { c.s = LD.L.s - LD.L.len - 0.05; c.v = Math.min(c.v, LD.L.v); } }
+    else if (LD && LD.gap < -0.05 && !fromSide) {
       S.collisions++;
       S.lastHit = { t: S.t, car: c.id, edge: edgeOf(c), s: c.s, v: c.v, leader: LD.L.id, ledge: edgeOf(LD.L), ls: LD.L.s, gap: LD.gap, idx: c.idx };
       if (c.idx > 0) { c.s = LD.L.s - LD.L.len - 0.05; c.v = Math.min(c.v, LD.L.v); }
     }
   }
 
-  // junction box occupancy; two approaches inside the same box at once = conflict (must stay 0)
+  // junction box occupancy; two approaches inside the same box at once = conflict (must stay 0).
+  // A stopped nose up to 1 m over the line is not in the box (a hard stop for a red overshoots a little).
   S.occ = {};
   for (const c of S.cars) {
     const e = net.edges[edgeOf(c)], prev = c.ri > 0 || c.loop ? c.route[(c.ri - 1 + c.route.length) % c.route.length] : null;
-    if (net.junctions.has(e.to) && e.len - c.s < boxOf(S, e.to) / 2 && nextEdge(c, 1)) (S.occ[e.to] ||= []).push({ id: c.id, inEdge: edgeOf(c), outEdge: nextEdge(c, 1), ext: camFresh(S, c) });
+    if (net.junctions.has(e.to) && e.len - c.s < boxOf(S, e.to) / 2 - 1 && nextEdge(c, 1)) (S.occ[e.to] ||= []).push({ id: c.id, inEdge: edgeOf(c), outEdge: nextEdge(c, 1), ext: camFresh(S, c) });
     else if (net.junctions.has(e.from) && c.s - c.len < boxOf(S, e.from) / 2 && prev) (S.occ[e.from] ||= []).push({ id: c.id, inEdge: prev, outEdge: edgeOf(c), past: true, ext: camFresh(S, c) });
     if (c.claim) {
       const inBox = (S.occ[c.claim.node] || []).some((o) => o.id === c.id);
@@ -478,7 +500,7 @@ function stepNet(S) {
     // a clash involving a camera car (or one just handed off) means reality disagreed with the sim's own traffic:
     // counted separately, it is not an engine fault
     const hit = (a, b) => boxClash(net, id, a, b);
-    if (L.some((a, i) => L.some((b, j) => j > i && !a.ext && !b.ext && hit(a, b)))) S.boxConflicts++;
+    if (L.some((a, i) => L.some((b, j) => j > i && !a.ext && !b.ext && hit(a, b)))) { S.boxConflicts++; S.lastBox = { node: id, L }; }
     else if (L.some((a, i) => L.some((b, j) => j > i && hit(a, b)))) S.camConflicts = (S.camConflicts || 0) + 1;
   }
 

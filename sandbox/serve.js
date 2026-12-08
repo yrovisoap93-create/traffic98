@@ -1,9 +1,13 @@
 // Local server for map.html: serves this folder + a pass-through for live traffic feeds.
 // Why: the MDOT CHART feeds send no CORS header, so a page can't fetch them directly.
 // Only the fixed list below is fetched (public, no signup, no key); results cached 60 s; nothing stored on disk.
+// Also /osm: OpenStreetMap roads (+ buildings) for a box, raced across Overpass mirrors and kept in data/osmcache
+// (OSM data is ODbL, fine to keep a local copy) so loading the same place again is instant.
 // Run:  node serve.js   then open http://localhost:8098/map.html
 const http = require('http'), fs = require('fs'), path = require('path');
 const NZ = require('../local-work/normalize.js');
+const { osmQuery } = require('./osm.js');
+const crypto = require('crypto');
 
 const PORT = +process.env.PORT || 8098, ROOT = __dirname;
 const CHART = 'https://chartexp1.sha.maryland.gov/CHARTExportClientService/';
@@ -43,6 +47,36 @@ async function live(bbox) {
     source: 'Maryland DOT SHA - CHART / MDOT WZDx' };
 }
 
+const OSM_HOSTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+const OSM_DIR = path.join(ROOT, 'data', 'osmcache'), OSM_DAYS = 14;
+async function osm(bbox, bld) {
+  let q = osmQuery(bbox);
+  if (bld) q = q.replace('out body;', 'out body;way["building"](' + bbox.join(',') + ');out geom;');
+  const f = path.join(OSM_DIR, crypto.createHash('sha1').update(q).digest('hex').slice(0, 16) + '.json');
+  if (fs.existsSync(f) && Date.now() - fs.statSync(f).mtimeMs < OSM_DAYS * 864e5) return { hit: true, body: fs.readFileSync(f) };
+  // public servers are often full (429/502/504) or a mirror's database is down (200 with an error page):
+  // ask all of them, retry the busy ones with backoff, first good answer wins and the rest are cancelled
+  const ctl = new AbortController(), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const body = await Promise.any(OSM_HOSTS.map(async (h) => {
+    let err;
+    for (let k = 0; k < 4 && !ctl.signal.aborted; k++) {
+      if (k) await wait(3000 * 2 ** (k - 1));
+      try {
+        const r = await fetch(h, { method: 'POST', signal: ctl.signal, body: 'data=' + encodeURIComponent(q),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'traffic98/0.1 (personal hobby traffic simulator)' } });
+        const t = await r.text();
+        if (r.ok && t.startsWith('{') && t.includes('"elements"') && !t.includes('"remark": "runtime error')) return t;
+        err = new Error(`${new URL(h).host}: HTTP ${r.status}${r.ok ? ' (server error page)' : ''}`);
+        if (![429, 502, 503, 504].includes(r.status)) break;   // a broken mirror won't fix itself in seconds
+      } catch (e) { err = e; if (ctl.signal.aborted) break; }
+    }
+    throw err;
+  })).catch((e) => { throw new Error('OpenStreetMap servers busy, try again in a minute (' + (e.errors || [e]).map((x) => x.message).join('; ') + ')'); });
+  ctl.abort();
+  fs.mkdirSync(OSM_DIR, { recursive: true }); fs.writeFileSync(f, body);
+  return { hit: false, body };
+}
+
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
 http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -52,6 +86,13 @@ http.createServer(async (req, res) => {
       if (bbox.length !== 4 || bbox.some(isNaN)) { res.writeHead(400); return res.end('bbox=s,w,n,e'); }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(await live(bbox)));
+    }
+    if (u.pathname === '/osm') {
+      const bbox = (u.searchParams.get('bbox') || '').split(',').map(Number);
+      if (bbox.length !== 4 || bbox.some(isNaN) || bbox[2] - bbox[0] > 0.1 || bbox[3] - bbox[1] > 0.1) { res.writeHead(400); return res.end('bbox=s,w,n,e (max 0.1 deg)'); }
+      const o = await osm(bbox, u.searchParams.get('bld') === '1');
+      res.writeHead(200, { 'Content-Type': 'application/json', 'X-Cache': o.hit ? 'hit' : 'miss' });
+      return res.end(o.body);
     }
     const f = path.join(ROOT, path.normalize(decodeURIComponent(u.pathname)).replace(/^([\\/]\.\.)+/, ''));
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('not found'); }

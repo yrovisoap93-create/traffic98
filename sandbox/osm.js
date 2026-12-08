@@ -18,7 +18,7 @@ function osmSpeed(tag, cls) {
 
 // Overpass query for the roads in a [south, west, north, east] box
 function osmQuery(bbox) {
-  return `[out:json][timeout:25];way["highway"~"${OSM_HIGHWAY_RE}"](${bbox.join(',')});(._;>;);out body;`;
+  return `[out:json][timeout:90];way["highway"~"${OSM_HIGHWAY_RE}"](${bbox.join(',')});(._;>;);out body;`;
 }
 
 // osm = Overpass JSON, bbox = [s, w, n, e]: roads are cut where they leave the box (cut ends = map edge)
@@ -37,11 +37,13 @@ function osmToBase(osm, bbox) {
   for (const el of osm.elements) {
     if (el.type !== 'way' || !OSM_CLASS[el.tags && el.tags.highway]) continue;
     let cur = [];
-    for (const id of el.nodes) {
-      if (pt[id] && pt[id][2]) cur.push(id);
-      else { if (cur.length > 1) runs.push({ way: el, ids: cur }); cur = []; }
-    }
-    if (cur.length > 1) runs.push({ way: el, ids: cur });
+    // off = index of the run's first node in the way: a way that leaves the map and comes back makes 2+ runs,
+    // and edge ids must stay unique across them (a duplicate id silently replaced one piece: cars teleported)
+    el.nodes.forEach((id, k) => {
+      if (pt[id] && pt[id][2]) { if (!cur.length) cur.off = k; cur.push(id); }
+      else { if (cur.length > 1) runs.push({ way: el, ids: cur, off: cur.off }); cur = []; }
+    });
+    if (cur.length > 1) runs.push({ way: el, ids: cur, off: cur.off });
   }
   // a road splits wherever it meets another road (shared node) or ends
   const use = {};
@@ -61,7 +63,7 @@ function osmToBase(osm, bbox) {
       const a = String(ids[0]), b = String(ids[ids.length - 1]);
       if (pts.length > 1 && a !== b) {
         nodes[a] = { x: pt[ids[0]][0], y: pt[ids[0]][1] }; nodes[b] = { x: pt[ids[ids.length - 1]][0], y: pt[ids[ids.length - 1]][1] };
-        const id = `${r.way.id}.${start}`;
+        const id = `${r.way.id}.${start + r.off}`;
         if (fwd) edges.push({ id: id + 'f', from: a, to: b, pts, ...props });
         if (back) edges.push({ id: id + 'r', from: b, to: a, pts: pts.slice().reverse(), ...props });
       }
@@ -106,7 +108,13 @@ function mergeClusters(nodes, edges) {
   const len = (e) => { let s = 0; for (let i = 1; i < e.pts.length; i++) s += Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]); return s; };
   const par = {};
   const find = (x) => (par[x] === undefined || par[x] === x ? x : (par[x] = find(par[x])));
-  for (const e of edges) if (isJ(e.from) && isJ(e.to) && len(e) < CLUSTER_M) { const a = find(e.from), b = find(e.to); if (a !== b) { par[a] = a; par[b] = a; } }
+  // a median crossover / short link node: only two neighbours, both junctions, both close. It belongs to the same
+  // intersection (else its 5 m stubs sit inside both junction boxes and two signals fight over one spot)
+  const near = {};
+  for (const e of edges) if (len(e) < CLUSTER_M) { (near[e.from] ||= new Set()).add(e.to); (near[e.to] ||= new Set()).add(e.from); }
+  const isLink = (id) => nb[id] && nb[id].size === 2 && near[id] && near[id].size === 2 && [...near[id]].every(isJ);
+  const joins = (id) => isJ(id) || isLink(id);
+  for (const e of edges) if (joins(e.from) && joins(e.to) && len(e) < CLUSTER_M) { const a = find(e.from), b = find(e.to); if (a !== b) { par[a] = a; par[b] = a; } }
   const groups = {};
   for (const id in nodes) { const r = find(id); if (r !== id || par[id] !== undefined) (groups[r] ||= new Set()).add(id); }
   const to = {};
@@ -133,15 +141,16 @@ function mergeClusters(nodes, edges) {
 // Headless run for "Test fix" (design 11k): same demand, same seeds, warm-up then measure. Returns averages over
 // seeds plus the seed-to-seed spread so a difference smaller than the noise isn't sold as an improvement.
 // node = optional junction to report local delay for. Generator: yields after each chunk so the UI stays live.
-function* runScenario(net, { vph, minutes = 15, warm = 5, seeds = [1, 2, 3], node = null }) {
+function* runScenario(net, { vph, minutes = 15, warm = 5, seeds = [1, 2, 3], node = null, maxCars = 600, inside = 0 }) {
   const out = [];
   for (const seed of seeds) {
     const S = createNetSim(net, { seed });
+    if (inside) fillRoads(S, vph, maxCars);
     let d0 = 0, l0 = 0, n0 = 0, w0 = 0;
     const T = (warm + minutes) * 60;
     while (S.t < T) {
       for (let i = 0; i < 300 && S.t < T; i++) {
-        spawnTick(S, vph); stepNet(S);
+        spawnTick(S, vph, maxCars, inside); stepNet(S);
         if (S.k === warm * 600) { d0 = S.done; l0 = S.lost; n0 = S.tripSum; w0 = nodeLost(S, node); }
       }
       yield (out.length + S.t / T) / seeds.length;
@@ -196,9 +205,16 @@ function osmEntries(net) {
   return net.list.filter((e) => net.deg[e.from] <= 1 && !net.closedAt.has(e.from) && room(e)).map((e) => ({ id: e.id, w: e.rank * e.rank }));
 }
 
-// spawn cars at `vph` vehicles/hour spread over the entries (Poisson-ish, deterministic per seed)
-function spawnTick(S, vph, maxCars = 600) {
+// spawn cars at `vph` vehicles/hour spread over the entries (Poisson-ish, deterministic per seed).
+// inside = share of those trips that start inside the map (a driveway, a parking lot) instead of at its edge:
+// on a big map, trips from the edge alone never reach the middle.
+function spawnTick(S, vph, maxCars = 600, inside = 0) {
   if (!S.entries) { S.entries = osmEntries(S.net); S.drng = nRng(S.p.seed * 7 + 3); }
+  if (inside > 0) {
+    S.insideAcc = (S.insideAcc || 0) + (vph * inside / 3600) * S.p.dt;
+    while (S.insideAcc >= 1) { S.insideAcc -= 1; if (S.cars.length < maxCars) spawnInside(S); }
+    vph *= 1 - inside;
+  }
   if (!S.entries.length) return;
   S.spawnAcc += (vph / 3600) * S.p.dt;
   while (S.spawnAcc >= 1) {
@@ -209,17 +225,55 @@ function spawnTick(S, vph, maxCars = 600) {
     const route = osmRoute(S.net, S.entries[k].id, S.drng);
     if (!route) continue;
     const c = addCar(S, route, 0, 0, 0, false);
-    sortEdges(S);
+    const arr = (S.on[route[0]] ||= []);   // s = 0 sorts last: append instead of re-sorting every road
+    c.idx = arr.length; arr.push(c);
     const LD = netLeaderOf(S, c);
-    if (LD && LD.gap < 20) { S.cars.pop(); sortEdges(S); continue; }   // entry backed up: this car never shows up
+    if (LD && LD.gap < 20) { S.cars.pop(); arr.pop(); continue; }   // entry backed up: this car never shows up
     c.v = (LD && LD.gap < 60 ? 0.3 : 0.8) * (S.net.edges[route[0]].vmax || S.p.vmax);
     c.hv.fill(c.v);
   }
+}
+
+// one trip starting partway along a road inside the map, clear of junction boxes and other cars
+function spawnInside(S) {
+  const net = S.net;
+  if (!S.inner) {   // candidate roads, weighted by length x size (big roads carry more)
+    S.inner = net.list.filter((e) => e.len > 60 && net.deg[e.from] > 1).map((e) => ({ id: e.id, w: e.len * (e.rank || 1) }));
+    S.innerW = S.inner.reduce((a, b) => a + b.w, 0); S.irng = nRng(S.p.seed * 13 + 5);
+  }
+  if (!S.inner.length) return null;
+  let x = S.irng() * S.innerW, k = 0;
+  while ((x -= S.inner[k].w) > 0) k++;
+  const e = net.edges[S.inner[k].id];
+  const clear = (n) => (net.junctions.has(n) ? (net.nodes[n].box || S.p.box) / 2 : 0);
+  const lo = clear(e.from) + S.p.len + 2, hi = e.len - clear(e.to) - 30;   // room to see the junction ahead
+  if (hi <= lo) return null;
+  const s = lo + S.irng() * (hi - lo), arr = (S.on[e.id] ||= []);
+  let at = arr.findIndex((o) => o.s < s);   // arr runs front -> back
+  if (at < 0) at = arr.length;
+  const ahead = arr[at - 1], behind = arr[at];
+  if ((ahead && ahead.s - ahead.len - s < 20) || (behind && s - S.p.len - behind.s < 20)) return null;
+  const route = osmRoute(net, e.id, S.irng);
+  if (!route) return null;
+  const v = (ahead && ahead.s - s < 60 ? 0.3 : 0.7) * (e.vmax || S.p.vmax);
+  const c = addCar(S, route, 0, s, v, false);
+  arr.splice(at, 0, c);
+  for (let i = at; i < arr.length; i++) arr[i].idx = i;
+  return c;
+}
+
+// Start a map already busy instead of empty: about as many cars as the demand keeps on the roads
+// (vph x ~2 min trips, from the Old Town runs), placed inside the map.
+function fillRoads(S, vph, maxCars = 600) {
+  const n = Math.min(maxCars, Math.round((vph / 3600) * 120));
+  for (let i = 0; i < n * 3 && S.cars.length < n; i++) spawnInside(S);
+  sortEdges(S);
+  return S.cars.length;
 }
 
 if (typeof module !== 'undefined') {
   // node: pull net.js helpers into scope
   const N = require('./net.js');
   Object.assign(globalThis, { createNetSim: N.createNetSim, stepNet: N.stepNet, turnAngle: N.turnAngle, nRng: N.nRng, addCar: N.addCar, sortEdges: N.sortEdges, netLeaderOf: N.netLeaderOf });
-  module.exports = { runScenario, OSM_CLASS, osmQuery, osmToBase, osmLonLat, osmRoute, osmEntries, spawnTick };
+  module.exports = { runScenario, OSM_CLASS, osmQuery, osmToBase, osmLonLat, osmRoute, osmEntries, spawnTick, spawnInside, fillRoads };
 }
