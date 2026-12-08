@@ -80,6 +80,7 @@ async function osm(bbox, bld) {
 }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
+const GEO = new Map();
 http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
@@ -101,6 +102,20 @@ http.createServer(async (req, res) => {
       const d = c.id.startsWith('511:') ? { ...c, ...(await CAMS.camDetail(c.id)) } : c;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(d));
+    }
+    if (u.pathname === '/geo') {    // address search: OSM Nominatim (1 req/s policy; we only call it on Enter), cached
+      const q = (u.searchParams.get('q') || '').trim().slice(0, 200);
+      if (!q) { res.writeHead(400); return res.end('q=address'); }
+      let body = GEO.get(q.toLowerCase());
+      if (!body) {
+        const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=' + encodeURIComponent(q),
+          { headers: { 'User-Agent': 'traffic98/0.1 (personal hobby traffic simulator)', 'Accept-Language': 'en' } });
+        if (!r.ok) throw new Error('address search failed: HTTP ' + r.status);
+        body = JSON.stringify((await r.json()).map((p) => ({ name: p.display_name, lat: +p.lat, lon: +p.lon, bb: p.boundingbox.map(Number) })));
+        GEO.set(q.toLowerCase(), body);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(body);
     }
     if (u.pathname === '/osm') {
       const bbox = (u.searchParams.get('bbox') || '').split(',').map(Number);

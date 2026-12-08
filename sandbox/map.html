@@ -12,8 +12,26 @@
   .window.float { position: absolute; z-index: 5; }
   .title-bar { cursor: move; user-select: none; }
   .menu { display: flex; gap: 2px; padding: 2px 2px 3px; }
-  .menu span { padding: 2px 6px; }
-  .menu span:hover { background: #000080; color: #fff; }
+  .menu > span { padding: 2px 6px; position: relative; cursor: default; }
+  .menu > span:hover, .menu > span.open { background: #000080; color: #fff; }
+  .drop { position: absolute; left: 0; top: 100%; z-index: 20; background: #c0c0c0; color: #000; min-width: 190px; padding: 2px;
+    box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf, inset -2px -2px #808080, inset 2px 2px #fff; }
+  .drop div[data-act] { display: grid; grid-template-columns: 14px 1fr auto; gap: 4px; padding: 3px 8px 3px 4px; white-space: nowrap; }
+  .drop div[data-act]:hover { background: #000080; color: #fff; }
+  .drop div.dis { color: #808080; text-shadow: 1px 1px #fff; pointer-events: none; }
+  .drop hr { border: 0; border-top: 1px solid #808080; border-bottom: 1px solid #fff; margin: 3px 1px; }
+  .drop .k { color: inherit; opacity: .8; padding-left: 16px; }
+  #search { display: flex; gap: 3px; padding: 2px; position: relative; }
+  #search input { flex: 1; min-width: 0; }
+  #qRes { position: absolute; left: 2px; right: 2px; top: 100%; z-index: 15; background: #fff; max-height: 180px; overflow: auto;
+    box-shadow: inset -1px -1px #fff, inset 1px 1px #808080, 0 0 0 1px #000; }
+  #qRes div { padding: 3px 4px; cursor: pointer; }
+  #qRes div:hover { background: #000080; color: #fff; }
+  #compass { position: absolute; z-index: 4; right: 10px; bottom: 132px; width: 64px; height: 76px; text-align: center; cursor: pointer;
+    user-select: none; }
+  #compass .face { width: 60px; height: 60px; margin: 0 auto; border-radius: 50%; background: #c0c0c0;
+    box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #dfdfdf; }
+  #compass .lbl { margin-top: 2px; background: #c0c0c0; border: 1px solid #808080; font-size: 10px; padding: 0 2px; }
   .toolbar { display: flex; gap: 3px; align-items: center; padding: 2px; flex-wrap: wrap; }
   .toolbar button { min-width: 0; padding: 2px 8px; }
   .sep { width: 2px; height: 20px; border-left: 1px solid #808080; border-right: 1px solid #fff; margin: 0 3px; }
@@ -53,7 +71,14 @@
     <div class="title-bar-controls"><button aria-label="Minimize" id="minCtl"></button><button aria-label="Maximize"></button><button aria-label="Close"></button></div>
   </div>
   <div class="window-body" style="margin: 2px 3px 3px" id="ctlBody">
-    <div class="menu"><span><u>F</u>ile</span><span><u>V</u>iew</span><span><u>S</u>imulate</span><span><u>H</u>elp</span></div>
+    <div class="menu" id="menubar">
+      <span data-m="file"><u>F</u>ile</span><span data-m="edit"><u>E</u>dit</span><span data-m="view"><u>V</u>iew</span><span data-m="sim"><u>S</u>imulate</span><span data-m="help"><u>H</u>elp</span>
+    </div>
+    <div id="search">
+      <input id="q" type="text" placeholder="Search an address or place (Ctrl+F)" autocomplete="off">
+      <button id="qGo" style="min-width: 0; padding: 2px 8px">Find</button>
+      <div id="qRes" hidden></div>
+    </div>
     <div class="toolbar">
       <button id="run">Pause</button>
       <select id="speed"><option value="1">1x</option><option value="2">2x</option><option value="5" selected>5x</option><option value="10">10x</option><option value="20">20x</option></select>
@@ -73,6 +98,8 @@
         <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
         <label title="Public DOT / city traffic cameras worldwide (needs node serve.js)"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
         <span style="grid-column: 1 / -1; color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;yellow camera = live video, white = photo</span>
+        <span style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center">
+          <span id="camStat" style="color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;Loading cameras...</span><button id="camNear" style="min-width: 0; padding: 1px 6px">Nearest camera</button></span>
       </div>
       <div class="row" style="margin-top:6px"><label for="colorBy">Color cars</label>
         <select id="colorBy"><option value="speed">by speed</option><option value="cause">by cause</option></select><span></span></div>
@@ -155,6 +182,21 @@
     <p class="note" id="camS">Live view only - nothing is recorded.</p>
   </div>
 </div>
+
+<div id="compass" title="Click to face north">
+  <div class="face"><svg id="needle" width="60" height="60" viewBox="-30 -30 60 60">
+    <text x="0" y="-19" text-anchor="middle" font-size="10" font-weight="bold" fill="#c00000">N</text>
+    <text x="0" y="26" text-anchor="middle" font-size="8">S</text><text x="23" y="3" text-anchor="middle" font-size="8">E</text><text x="-23" y="3" text-anchor="middle" font-size="8">W</text>
+    <polygon points="0,-16 5,0 -5,0" fill="#c00000" stroke="#000" stroke-width=".7"/><polygon points="0,16 5,0 -5,0" fill="#fff" stroke="#000" stroke-width=".7"/>
+    <circle r="1.8" fill="#000"/></svg></div>
+  <div class="lbl" id="compassLbl">facing N</div>
+</div>
+
+<div class="window float" id="about" hidden style="left: 380px; top: 120px; width: 340px">
+  <div class="title-bar"><div class="title-bar-text" id="aboutT">About Traffic98</div><div class="title-bar-controls"><button aria-label="Close" id="aboutX"></button></div></div>
+  <div class="window-body" id="aboutBody" style="margin: 6px 8px 8px"></div>
+</div>
+<input type="file" id="editsFile" accept=".json,application/json" hidden>
 
 <div class="window" id="busy" hidden style="width: 260px">
   <div class="title-bar"><div class="title-bar-text">Please wait...</div></div>
@@ -421,15 +463,34 @@ function camIcon(bg) {   // 48x48 @2x = 24 px: black camera on a bright badge, b
   g.fillStyle = bg; g.beginPath(); g.arc(19.5, 24, 4.5, 0, 7); g.fill();
   return g.getImageData(0, 0, 48, 48);
 }
+let CAMS = null;   // [lon, lat, kind] per camera, index = id for /cam
+function camStat(err) {   // say how many cameras there are and how many are in view, so "none here" is never silent
+  const el = $('camStat');
+  if (location.protocol === 'file:') err = 'Cameras need the local server: run "node serve.js", open localhost:8098/map.html';
+  if (err || !CAMS) { el.textContent = err || 'Loading cameras...'; el.style.color = err ? '#a00000' : '#404040'; $('camNear').disabled = !CAMS; return; }
+  const b = map.getBounds(); let n = 0;
+  for (const [lo, la] of CAMS) if (lo >= b.getWest() && lo <= b.getEast() && la >= b.getSouth() && la <= b.getNorth()) n++;
+  el.style.color = '#404040'; $('camNear').disabled = false;
+  el.textContent = `${CAMS.length.toLocaleString()} cameras, ${n} in view` + (!$('vCams').checked ? ' (hidden)' : '');
+}
+function nearestCam() {   // fly to the camera closest to the middle of the screen and open it
+  if (!CAMS || !CAMS.length) return camStat();
+  const c = map.getCenter(), k = Math.cos((c.lat * Math.PI) / 180);
+  let bi = 0, bd = Infinity;
+  CAMS.forEach(([lo, la], i) => { const d = ((lo - c.lng) * k) ** 2 + (la - c.lat) ** 2; if (d < bd) { bd = d; bi = i; } });
+  if (!$('vCams').checked) { $('vCams').checked = true; $('vCams').onchange(); }
+  openCamAt(bi);
+}
 async function loadAllCams() {
-  if (location.protocol === 'file:') return;
+  if (location.protocol === 'file:') return camStat();
   try {
     const r = await fetch('cams'); if (!r.ok) throw new Error('HTTP ' + r.status);
-    const o = await r.json(); CAMV = o.v;
+    const o = await r.json(); CAMV = o.v; CAMS = o.pts;
     map.getSource('cams').setData(FC(o.pts.map(([lo, la, k], i) => ({ type: 'Feature', properties: { i, k }, geometry: { type: 'Point', coordinates: [lo, la] } }))));
     const bad = Object.keys(o.errors);
     console.log(`traffic cams: ${o.pts.length} from ${Object.keys(o.counts).length} sources` + (bad.length ? `; failed: ${bad.join(', ')}` : ''));
-  } catch (e) { console.warn('traffic cams unavailable:', e.message); }
+    camStat();
+  } catch (e) { CAMS = null; camStat('Cameras unavailable: ' + e.message); console.warn('traffic cams unavailable:', e.message); }
 }
 async function openCamAt(i) {
   $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera'; $('camS').textContent = 'Looking up camera...';
@@ -439,6 +500,7 @@ async function openCamAt(i) {
     if (!r.ok) throw new Error(await r.text());
     const c = await r.json();
     showCam({ name: c.n || c.src + ' camera', streamUrl: c.v, img: c.im, lon: c.lo, lat: c.la, credit: `Source: ${c.src}.` });
+    if (map.getZoom() < 15) map.jumpTo({ zoom: 15 });
   } catch (e) { $('camS').textContent = 'Could not load this camera: ' + e.message; }
 }
 function closeCam() { if (window.twinCloseCam) twinCloseCam(); if (hls) { hls.destroy(); hls = null; } clearInterval(camTimer); $('camI').removeAttribute('src');
@@ -704,7 +766,9 @@ const vphOut = () => { const v = Math.round(+$('vph').value * (A ? A.scale : 1))
 $('vph').oninput = vphOut; vphOut();
 $('colorBy').onchange = drawLegend; drawLegend();
 $('vAerial').onchange = () => { for (const l of ['world', 'aerial']) map.setLayoutProperty(l, 'visibility', $('vAerial').checked ? 'visible' : 'none'); };
-$('vCams').onchange = () => { for (const l of ['camClu', 'camCluN', 'camPt']) map.setLayoutProperty(l, 'visibility', $('vCams').checked ? 'visible' : 'none'); };
+$('vCams').onchange = () => { for (const l of ['camClu', 'camCluN', 'camPt']) map.setLayoutProperty(l, 'visibility', $('vCams').checked ? 'visible' : 'none'); camStat(); };
+$('camNear').onclick = nearestCam;
+map.on('moveend', () => camStat());
 $('vBld').onchange = () => map.setLayoutProperty('bld', 'visibility', $('vBld').checked ? 'visible' : 'none');
 $('vTer').onchange = () => map.setTerrain($('vTer').checked ? { source: 'dem', exaggeration: 1.0 } : null);
 $('minCtl').onclick = () => { $('ctlBody').hidden = !$('ctlBody').hidden; };
@@ -741,7 +805,11 @@ $('here').onclick = async () => {
   // up to ~5 x 5 km around the center (a small town / a slice of a city); zoom in for a neighbourhood
   const dLat = Math.min((b.getNorth() - b.getSouth()) / 2, 0.0225), dLon = Math.min((b.getEast() - b.getWest()) / 2, 0.029);
   const bbox = [c.lat - dLat, c.lng - dLon, c.lat + dLat, c.lng + dLon].map((v) => +v.toFixed(4));
-  const km2 = (2 * dLat * 110.6) * (2 * dLon * 111.3 * Math.cos((c.lat * Math.PI) / 180));
+  return loadBox(bbox, `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`);
+};
+// load roads (+ buildings) for bbox [s, w, n, e] and start simulating there; resolves true on success
+async function loadBox(bbox, name) {
+  const km2 = ((bbox[2] - bbox[0]) * 110.6) * ((bbox[3] - bbox[1]) * 111.3 * Math.cos(((bbox[0] + bbox[2]) * Math.PI) / 360));
   $('busy').hidden = false; $('busyMsg').textContent = 'Loading roads from OpenStreetMap...';
   try {
     const t0 = performance.now();
@@ -756,15 +824,16 @@ $('here').onclick = async () => {
     const nRoads = roads.elements.filter((e) => e.type === 'way').length;
     if (nRoads < 3) throw new Error('No drivable roads in this view.');
     await mapReady;   // clicked before the map finished starting up: wait, don't fail
-    loadArea({ name: `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`, bbox, osm: roads, buildings });
+    loadArea({ name, bbox, osm: roads, buildings });
   } catch (err) {
     console.error(err); window.lastLoadError = String(err && err.stack || err);
     $('busyMsg').textContent = 'Could not load this view: ' + err.message;   // Win98-style error stays in the box
     setTimeout(() => { $('busy').hidden = true; }, 6000);
-    return;
+    return false;
   }
   $('busy').hidden = true;
-};
+  return true;
+}
 // roads (+ buildings) for a box. Through serve.js: it races the Overpass mirrors and keeps a disk copy, so
 // loading the same place again is instant. Opened without serve.js: straight to Overpass (POST, mirrors raced).
 async function overpass(bbox, bld) {
@@ -783,6 +852,170 @@ async function overpass(bbox, bld) {
     return j;
   })).catch((e) => { throw e.errors ? e.errors[0] : e; });
 }
+
+
+// ---------- address search (serve.js /geo -> OpenStreetMap Nominatim; straight to Nominatim without serve.js) ----------
+let qHits = [];
+async function findAddress() {
+  const q = $('q').value.trim(); if (!q) return;
+  const box = $('qRes'); box.hidden = false; box.innerHTML = '<div>Searching...</div>';
+  try {
+    let r = location.protocol === 'file:' ? null : await fetch('geo?q=' + encodeURIComponent(q)).catch(() => null);
+    if (r && r.ok) qHits = await r.json();
+    else {
+      r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=' + encodeURIComponent(q));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      qHits = (await r.json()).map((p) => ({ name: p.display_name, lat: +p.lat, lon: +p.lon, bb: p.boundingbox.map(Number) }));
+    }
+  } catch (e) { box.innerHTML = `<div>Search failed: ${esc(e.message)}</div>`; return; }
+  if (!qHits.length) { box.innerHTML = '<div>Nothing found. Try adding the city or state.</div>'; return; }
+  box.innerHTML = qHits.map((h, i) => `<div data-i="${i}">${esc(h.name)}</div>`).join('');
+  if (qHits.length === 1) goHit(0);
+}
+function goHit(i) {
+  const h = qHits[i]; if (!h) return;
+  $('qRes').hidden = true; $('q').value = h.name.split(',').slice(0, 3).join(',');
+  const [s, n, w, e] = h.bb;   // nominatim: [south, north, west, east]
+  if (n - s > 0.004 || e - w > 0.005) map.fitBounds([[w, s], [e, n]], { maxZoom: 17, padding: 60, duration: 1500 });
+  else map.flyTo({ center: [h.lon, h.lat], zoom: 17.5, duration: 1500 });
+  if (searchPin) searchPin.remove();
+  searchPin = new maplibregl.Marker({ color: '#c00000' }).setLngLat([h.lon, h.lat]).addTo(map);
+  $('busy').hidden = true;
+  winMsg('Found it', `${esc(h.name)}<br><br>The cars are still driving the old area. Click <b>Simulate this view</b> (or File &gt; Simulate this view) to drive here.`);
+}
+let searchPin = null;
+$('qGo').onclick = findAddress;
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') findAddress(); if (e.key === 'Escape') $('qRes').hidden = true; });
+$('qRes').onclick = (e) => { const d = e.target.closest('[data-i]'); if (d) goHit(+d.dataset.i); };
+
+// ---------- compass ----------
+const DIR16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+function drawCompass() {
+  const b = map.getBearing();   // which way the top of the screen points, degrees clockwise from north
+  $('needle').style.transform = `rotate(${-b}deg)`;
+  $('compassLbl').textContent = 'facing ' + DIR16[Math.round((((b % 360) + 360) % 360) / 22.5) % 16] + ' ' + Math.round((((b % 360) + 360) % 360)) + '\u00b0';
+}
+map.on('rotate', drawCompass); drawCompass();
+$('compass').onclick = () => map.easeTo({ bearing: 0, duration: 700 });
+
+// ---------- small Win98 message window (Help, About, notices) ----------
+function winMsg(title, html) { $('aboutT').textContent = title; $('aboutBody').innerHTML = html + '<div class="btns"><button id="aboutOk">OK</button></div>';
+  $('about').hidden = false; fitOnScreen($('about')); $('aboutOk').onclick = () => { $('about').hidden = true; }; }
+$('aboutX').onclick = () => { $('about').hidden = true; };
+
+// ---------- save / open road edits ----------
+function saveEdits() {
+  const blob = new Blob([JSON.stringify({ traffic98: 1, name: A.name, bbox: A.base.bbox, edits: A.edits }, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'traffic98-' + String(A.name).replace(/[^\w.-]+/g, '_').slice(0, 40) + '.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$('editsFile').onchange = async () => {
+  const f = $('editsFile').files[0]; $('editsFile').value = ''; if (!f) return;
+  let d; try { d = JSON.parse(await f.text()); if (!d.traffic98 || !Array.isArray(d.edits) || !Array.isArray(d.bbox)) throw new Error('not a Traffic98 file'); }
+  catch (e) { return winMsg('Open', 'Could not open that file: ' + esc(e.message)); }
+  const same = A.base.bbox.join() === d.bbox.join();
+  if (!same && !(await loadBox(d.bbox, d.name || 'saved area'))) return;
+  try { buildNet(A.base, d.edits); } catch (e) { return winMsg('Open', "The roads changed in OpenStreetMap since this was saved; the edits don't fit any more (" + esc(e.message) + ').'); }
+  A.edits = d.edits; closeProps(); rebuild();
+  const [s, w, n, e] = d.bbox; map.fitBounds([[w, s], [e, n]], { padding: 40, duration: 1000 });
+};
+
+// ---------- menu bar ----------
+const tog = (id) => { $(id).checked = !$(id).checked; if ($(id).onchange) $(id).onchange(); else if (id === 'vRoad') drawRoads(); };
+const MENUS = {
+  file: () => [
+    ['Find an address...', () => $('q').focus(), 'Ctrl+F'],
+    ['Simulate this view', () => $('here').click()],
+    ['Back to Old Town Fairfax', async () => { await mapReady; loadArea(T98_SAMPLE); const [s, w, n, e] = T98_SAMPLE.bbox; map.fitBounds([[w, s], [e, n]], { duration: 1200 }); }],
+    '-',
+    ['Open road edits...', () => $('editsFile').click()],
+    ['Save road edits...', saveEdits, '', !A || !A.edits.length],
+    '-',
+    ['Save picture of map', () => { map.once('render', () => { const a = document.createElement('a'); a.href = map.getCanvas().toDataURL('image/png'); a.download = 'traffic98-map.png'; a.click(); }); map.triggerRepaint(); }],
+  ],
+  edit: () => [
+    ['Edit roads (click a junction)', () => $('editBtn').click(), '', false, editMode],
+    '-',
+    ['Undo last edit', () => { A.edits.pop(); closeProps(); rebuild(); }, 'Ctrl+Z', !A || !A.edits.length],
+    ['Undo all edits', () => $('undoAll').click(), '', !A || !A.edits.length],
+    '-',
+    ['Live data (incidents, closures)...', () => $('liveBtn').click()],
+    ['Apply live closures', () => $('lApply').click(), '', $('lApply').disabled],
+  ],
+  view: () => [
+    ['Aerial photo', () => tog('vAerial'), '', false, $('vAerial').checked],
+    ['3D buildings', () => tog('vBld'), '', false, $('vBld').checked],
+    ['Terrain (hills)', () => tog('vTer'), '', false, $('vTer').checked],
+    ['Road speed colors', () => tog('vRoad'), '', false, $('vRoad').checked],
+    ['Traffic cameras', () => tog('vCams'), '', false, $('vCams').checked],
+    '-',
+    ['Nearest camera', nearestCam, '', !CAMS],
+    ['Diagnose window', () => { $('diag').hidden = !$('diag').hidden; $('diagBody').hidden = false; }, '', false, !$('diag').hidden],
+    '-',
+    ['Face north', () => map.easeTo({ bearing: 0, duration: 700 }), 'N'],
+    ['Straight down (2D)', () => map.easeTo({ pitch: 0, bearing: 0, duration: 700 })],
+    ['Tilted (3D)', () => map.easeTo({ pitch: 58, duration: 700 })],
+    ['Whole simulated area', () => { const [s, w, n, e] = A.base.bbox; map.fitBounds([[w, s], [e, n]], { padding: 30, duration: 1000 }); }],
+  ],
+  sim: () => [
+    [running ? 'Pause' : 'Run', () => $('run').click(), 'Space'],
+    ['Reset', () => $('reset').click()],
+    '-',
+    ...['1', '2', '5', '10', '20'].map((v) => ['Speed ' + v + 'x', () => { $('speed').value = v; $('speed').onchange(); }, '', false, String(simSpeed) === v]),
+    '-',
+    ['More traffic', () => { $('vph').value = Math.min(4000, +$('vph').value + 250); vphOut(); }, '+'],
+    ['Less traffic', () => { $('vph').value = Math.max(200, +$('vph').value - 250); vphOut(); }, '-'],
+    '-',
+    ['Color cars by speed', () => { $('colorBy').value = 'speed'; drawLegend(); }, '', false, $('colorBy').value === 'speed'],
+    ['Color cars by cause of delay', () => { $('colorBy').value = 'cause'; drawLegend(); }, '', false, $('colorBy').value === 'cause'],
+  ],
+  help: () => [
+    ['Controls', () => winMsg('Controls', `<b>Map:</b> drag = move, scroll = zoom, right-drag (or Ctrl+drag) = rotate and tilt.<br>
+      <b>Compass</b> (bottom right): red needle points north; click it to face north.<br>
+      <b>Keys:</b> Space = run/pause, N = face north, + / - = traffic, Ctrl+F = find address, Ctrl+Z = undo edit, Alt+letter = menus.<br>
+      <b>Cameras:</b> yellow = live video, white = still photo; a numbered circle is a group, click to zoom in. View &gt; Nearest camera jumps to the closest one.<br>
+      <b>Edit roads:</b> click a junction to change its signal or close an approach, then Test fix.`)],
+    ['About Traffic98', () => winMsg('About Traffic98', `<b>Traffic98</b> - a traffic simulator on real streets.<br><br>
+      Roads, lanes and buildings: &copy; OpenStreetMap contributors. Address search: OSM Nominatim.<br>
+      Imagery: Esri World Imagery, VGIN VBMP. Cameras: public DOT / city feeds (live view only, nothing recorded).`)],
+  ],
+};
+let openMenu = null;
+function closeMenu() { if (openMenu) { openMenu.classList.remove('open'); openMenu.querySelector('.drop')?.remove(); openMenu = null; } }
+function showMenu(span) {
+  closeMenu(); openMenu = span; span.classList.add('open');
+  const d = document.createElement('div'); d.className = 'drop';
+  const items = MENUS[span.dataset.m]();
+  items.forEach((it, i) => {
+    if (it === '-') { d.appendChild(document.createElement('hr')); return; }
+    const [label, , key = '', dis = false, chk = false] = it, row = document.createElement('div');
+    row.dataset.act = i; if (dis) row.className = 'dis';
+    row.innerHTML = `<span>${chk ? '\u2713' : ''}</span><span>${esc(label)}</span><span class="k">${esc(key)}</span>`;
+    d.appendChild(row);
+  });
+  d.onclick = (e) => { e.stopPropagation(); const r = e.target.closest('[data-act]'); if (!r || r.classList.contains('dis')) return; closeMenu(); items[+r.dataset.act][1](); };
+  span.appendChild(d);
+}
+for (const sp of $('menubar').children) {
+  sp.onclick = (e) => { if (e.target.closest('.drop')) return; openMenu === sp ? closeMenu() : showMenu(sp); };
+  sp.onmouseenter = () => { if (openMenu && openMenu !== sp) showMenu(sp); };   // Windows: once a menu is open, hovering switches
+}
+addEventListener('mousedown', (e) => { if (!e.target.closest('#menubar')) closeMenu(); if (!e.target.closest('#search')) $('qRes').hidden = true; });
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeMenu(); $('about').hidden = true; return; }
+  if (e.altKey && !e.ctrlKey) { const m = { f: 'file', e: 'edit', v: 'view', s: 'sim', h: 'help' }[e.key.toLowerCase()];
+    if (m) { e.preventDefault(); showMenu($('menubar').querySelector(`[data-m="${m}"]`)); return; } }
+  if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('q').focus(); $('q').select(); return; }
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+  if (e.ctrlKey && e.key.toLowerCase() === 'z' && A && A.edits.length) { e.preventDefault(); A.edits.pop(); closeProps(); rebuild(); }
+  else if (e.key === ' ') { e.preventDefault(); $('run').click(); }
+  else if (e.key === 'n' || e.key === 'N') map.easeTo({ bearing: 0, duration: 700 });
+  else if (e.key === '+' || e.key === '=') { $('vph').value = Math.min(4000, +$('vph').value + 250); vphOut(); }
+  else if (e.key === '-') { $('vph').value = Math.max(200, +$('vph').value - 250); vphOut(); }
+});
+// the Close buttons on the main windows: Diagnose hides (View menu brings it back); the main window can't go
+for (const b of $('diag').querySelectorAll('[aria-label=Close]')) b.onclick = () => { $('diag').hidden = true; };
 
 // draggable Win98 windows
 for (const w of document.querySelectorAll('.window.float')) {
