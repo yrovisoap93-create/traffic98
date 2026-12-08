@@ -1,0 +1,492 @@
+// Traffic98 network engine: cars on a road graph instead of one track.
+// - Topology only from shared node ids (design 5b): two roads drawn over each other never interact.
+// - Network = base map + list of edits, rebuilt every load (design 11k).
+// - Every slowed car records WHY, passed down queues to the root cause (design 11j).
+// Single lane per edge for now; multi-lane + MOBIL is the next step.
+// Classic script (works from file://) that also exports for node tests.
+
+const NDEF = {
+  vmax: 50 / 3.6, T: 1.0, s0: 1.5, a: 2.0, b: 2.0,   // same calibrated driver means as sim.js
+  tau: 0.5, noise: 0.3, spread: 0.15, len: 4.5, dt: 0.1, seed: 1,
+  box: 8,          // m, conflict area around a junction node (front of car within box/2 of the node = inside)
+  approach: 80,    // m, drivers start negotiating a junction this far out
+};
+const N_TAU_MAX = 2.0, N_B_EMERG = 9.0, LOOK = 300;
+const NH = Math.ceil(N_TAU_MAX / 0.1) + 1;  // shortcut: history sized for dt = 0.1, derive from dt if it ever changes
+
+function nRng(seed) {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6D2B79F5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const nGauss = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+const nClamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+function nIdm(v, dv, s, v0, T, s0, a, b) {
+  const ss = s0 + Math.max(0, v * T + (v * dv) / (2 * Math.sqrt(a * b)));
+  return a * (1 - Math.pow(v / v0, 4) - Math.pow(ss / Math.max(s, 0.1), 2));
+}
+
+// ---------- network: base + edits ----------
+// base = { nodes: {id: {x, y}}, edges: [{id, from, to, pts: [[x,y],...], level}] } in meters.
+// edits: {op:'set', edge, key, value} | {op:'join', keep, drop}  (join = two nodes become one junction)
+//        | {op:'close', edge}  (road closed in that direction)
+//        | {op:'signal', node, off?, cycle?, split?, offset?}  (remove / add / retime a signal; split = main road's
+//          share of the green)
+function buildNet(base, edits = []) {
+  const nodes = {};
+  for (const id in base.nodes) nodes[id] = { ...base.nodes[id] };
+  const list = base.edges.map((e) => ({ level: 0, ...e })), closedAt = new Set();
+  for (const ed of edits) {
+    if (ed.op === 'set') {
+      const e = list.find((x) => x.id === ed.edge);
+      if (!e) throw new Error(`edit: no edge ${ed.edge}`);
+      e[ed.key] = ed.value;
+    } else if (ed.op === 'close') {
+      const k = list.findIndex((x) => x.id === ed.edge);
+      if (k < 0) throw new Error(`edit: no edge ${ed.edge}`);
+      closedAt.add(list[k].from); closedAt.add(list[k].to);
+      list.splice(k, 1);
+    } else if (ed.op === 'signal') {
+      continue;   // applied after signals are built, below
+    } else if (ed.op === 'join') {
+      if (!nodes[ed.keep] || !nodes[ed.drop]) throw new Error(`edit: no node ${ed.keep}/${ed.drop}`);
+      for (const e of list) { if (e.from === ed.drop) e.from = ed.keep; if (e.to === ed.drop) e.to = ed.keep; }
+      delete nodes[ed.drop];
+    } else throw new Error(`edit: unknown op ${ed.op}`);
+  }
+  const edges = {}, ins = {}, outs = {};
+  for (const id in nodes) { ins[id] = []; outs[id] = []; }
+  for (const e of list) {
+    if (!nodes[e.from] || !nodes[e.to]) throw new Error(`edge ${e.id} references a missing node`);
+    let len = 0;
+    e.cum = [0];
+    for (let i = 1; i < e.pts.length; i++) {
+      len += Math.hypot(e.pts[i][0] - e.pts[i - 1][0], e.pts[i][1] - e.pts[i - 1][1]);
+      e.cum.push(len);
+    }
+    e.len = len;
+    edges[e.id] = e; outs[e.from].push(e.id); ins[e.to].push(e.id);
+  }
+  // junction = node touching more than 2 other nodes (a two-way street's shape point touches 2, so it isn't one)
+  const deg = {};
+  for (const id in nodes) deg[id] = new Set([...ins[id].map((e) => edges[e].from), ...outs[id].map((e) => edges[e].to)]).size;
+  // ...or where more lanes come in than go out (a merge: one-way joins, or a road closure turning a bend into one)
+  const junctions = new Set(Object.keys(nodes).filter((id) => ins[id].length && (deg[id] > 2 || ins[id].length > outs[id].length)));
+
+  // Movement conflicts: every lane end at a junction is a point on a circle around the node. Right-hand traffic:
+  // the inbound lane sits just counter-clockwise of the road's direction, the outbound lane just clockwise.
+  // Two movements conflict if they leave into the same edge (merge) or their chords cross.
+  const arm = {};
+  for (const id of junctions) {
+    for (const eid of ins[id]) arm[id + '|' + eid] = edgeDir(edges[eid], true) + ARM_D;
+    for (const eid of outs[id]) arm[id + '|' + eid] = edgeDir(edges[eid], false) - ARM_D;
+  }
+
+  // Signals (design 5c): a signal tag snaps to its junction (or the nearest one within 30 m). Timing is estimated:
+  // two phases split by approach direction, major road gets 60% of the green. Labelled "estimated" in the UI.
+  const signals = {};
+  for (const sg of base.signals || []) {
+    let j = junctions.has(String(sg.id)) ? String(sg.id) : null, best = 30;
+    if (!j) for (const id of junctions) { const dd = Math.hypot(nodes[id].x - sg.x, nodes[id].y - sg.y); if (dd < best) { best = dd; j = id; } }
+    if (!j || signals[j]) continue;
+    const s = makeSignal(edges, ins, j);
+    if (s) signals[j] = s;
+  }
+  for (const ed of edits) {
+    if (ed.op !== 'signal') continue;
+    if (!junctions.has(ed.node)) throw new Error(`edit: ${ed.node} is not a junction`);
+    if (ed.off) { delete signals[ed.node]; continue; }
+    const s = signals[ed.node] || makeSignal(edges, ins, ed.node);
+    if (!s) throw new Error(`edit: can't signal ${ed.node} (all approaches on one axis)`);
+    retimeSignal(s, ed.cycle ?? s.cycle, ed.split ?? s.split, ed.offset ?? s.offset);
+    s.estimated = false;   // the user set it
+    signals[ed.node] = s;
+  }
+  return { nodes, edges, list, ins, outs, junctions, deg, arm, signals, closedAt, turnCache: {} };
+}
+
+// Signal timing is estimated (design 5c): two phases split by approach direction, main road gets 60% of the green.
+// Labelled "estimated" in the UI until the user sets it.
+function makeSignal(edges, ins, j) {
+  const app = ins[j].map((eid) => ({ eid, ax: ((edgeDir(edges[eid], true) % Math.PI) + Math.PI) % Math.PI, rank: edges[eid].rank || 1 }));
+  if (!app.length) return null;
+  const ref = app.reduce((a, b) => (b.rank > a.rank ? b : a));
+  const phaseOf = {};
+  let nA = 0;
+  for (const a of app) { const d = Math.abs(a.ax - ref.ax), near = Math.min(d, Math.PI - d) < Math.PI / 4; phaseOf[a.eid] = near ? 0 : 1; nA += near; }
+  if (nA === 0 || nA === app.length) return null;   // all approaches on one axis: nothing to separate
+  const s = { phaseOf, estimated: true };
+  retimeSignal(s, ref.rank >= 3 ? 90 : 60, 0.6, 0);
+  return s;
+}
+const SIG_MIN_G = 5;
+function retimeSignal(s, cycle, split, offset) {
+  const green = Math.max(2 * SIG_MIN_G, cycle - 2 * (SIG_Y + SIG_AR));
+  const g0 = Math.min(green - SIG_MIN_G, Math.max(SIG_MIN_G, green * split));
+  Object.assign(s, { cycle: green + 2 * (SIG_Y + SIG_AR), split, offset, g: [g0, green - g0] });
+}
+
+// conflict-area size: a merged multi-node intersection carries its own (node.box), else the default
+const boxOf = (S, node) => S.net.nodes[node].box || S.p.box;
+const ARM_D = 0.2, SIG_Y = 4, SIG_AR = 1;   // rad lane offset on the arm circle; yellow and all-red seconds
+
+// direction (radians) from the node out along the edge: atEnd = the edge's end node (inbound), else its start
+function edgeDir(e, atEnd) {
+  const p = e.pts, n = p.length;
+  const o = atEnd ? p[n - 1] : p[0];
+  for (let k = 1; k < n; k++) {
+    const q = atEnd ? p[n - 1 - k] : p[k];
+    if (Math.hypot(q[0] - o[0], q[1] - o[1]) > 0.5) return Math.atan2(q[1] - o[1], q[0] - o[0]);
+  }
+  return 0;
+}
+
+// do movements (in1->out1) and (in2->out2) through junction `node` cross?
+function movesConflict(net, node, i1, o1, i2, o2) {
+  if (i1 === i2) return false;   // same approach: that's car-following, not a conflict
+  if (o1 === o2) return true;    // merge into the same exit
+  const A = net.arm, k = node + '|', T = 2 * Math.PI;
+  const a = A[k + i1], b = A[k + o1], span = (((b - a) % T) + T) % T;
+  const btw = (x) => { const off = (((x - a) % T) + T) % T; return off > 0 && off < span; };
+  return btw(A[k + i2]) !== btw(A[k + o2]);
+}
+
+// turn angle (radians, + = left) going from edge i into edge o
+function turnAngle(net, i, o) {
+  const key = i + '>' + o;
+  if (!(key in net.turnCache)) {
+    const hin = edgeDir(net.edges[i], true) + Math.PI, hout = edgeDir(net.edges[o], false);
+    net.turnCache[key] = Math.atan2(Math.sin(hout - hin), Math.cos(hout - hin));
+  }
+  return net.turnCache[key];
+}
+
+// 'G' | 'Y' | 'R' for an approach, or null if the junction has no signal
+function signalState(S, node, inEdge) {
+  const sg = S.net.signals[node];
+  if (!sg || sg.phaseOf[inEdge] === undefined) return null;
+  const ph = sg.phaseOf[inEdge];
+  let t = (((S.t + sg.offset) % sg.cycle) + sg.cycle) % sg.cycle;
+  for (let k = 0; k < 2; k++) {
+    if (t < sg.g[k]) return k === ph ? 'G' : 'R';
+    t -= sg.g[k];
+    if (t < SIG_Y) return k === ph ? 'Y' : 'R';
+    t -= SIG_Y + SIG_AR;
+    if (t < 0) return 'R';
+  }
+  return 'R';
+}
+
+// point + heading at distance s along an edge (for drawing)
+function edgePoint(e, s) {
+  const c = e.cum, p = e.pts;
+  let i = 1;
+  while (i < c.length - 1 && c[i] < s) i++;
+  const f = nClamp((s - c[i - 1]) / Math.max(c[i] - c[i - 1], 1e-9), 0, 1);
+  const dx = p[i][0] - p[i - 1][0], dy = p[i][1] - p[i - 1][1];
+  return { x: p[i - 1][0] + f * dx, y: p[i - 1][1] + f * dy, th: Math.atan2(dy, dx) };
+}
+
+// ---------- test networks ----------
+function ringBase(L) {
+  const R = L / (2 * Math.PI), pts = [];
+  for (let i = 0; i <= 720; i++) { const t = (i / 720) * 2 * Math.PI; pts.push([R * Math.cos(t), R * Math.sin(t)]); }
+  // close exactly so the edge length is the polygon's; scale to hit L
+  const raw = pts.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0);
+  return { nodes: { n0: { x: R, y: 0 } }, edges: [{ id: 'ring', from: 'n0', to: 'n0', pts: pts.map(([x, y]) => [x * L / raw, y * L / raw]) }] };
+}
+
+// Figure-8 (lemniscate) that crosses itself once. Base map: pass 1 is a bridge (level 1) over pass 2;
+// the two passes have separate middle nodes m1/m2 at the same spot -> no junction. FIG8_NO_BRIDGE edits join them.
+function fig8Base(A = 100) {
+  const P = (t) => { const d = 1 + Math.sin(t) ** 2; return [A * Math.cos(t) / d, A * Math.sin(t) * Math.cos(t) / d]; };
+  const seg = (t0, t1) => { const n = Math.max(2, Math.ceil(Math.abs(t1 - t0) / 0.01)), out = []; for (let i = 0; i <= n; i++) out.push(P(t0 + ((t1 - t0) * i) / n)); return out; };
+  const h = Math.PI / 2, d = 0.15;   // ~15 m either side of the crossing
+  const node = (t) => { const [x, y] = P(t); return { x, y }; };
+  return {
+    nodes: { n1a: node(h - d), m1: node(h), n1b: node(h + d), n2a: node(3 * h - d), m2: node(3 * h), n2b: node(3 * h + d) },
+    edges: [
+      { id: 'p1a', from: 'n1a', to: 'm1', pts: seg(h - d, h), level: 1 },
+      { id: 'p1b', from: 'm1', to: 'n1b', pts: seg(h, h + d), level: 1 },
+      { id: 'lobeL', from: 'n1b', to: 'n2a', pts: seg(h + d, 3 * h - d) },
+      { id: 'p2a', from: 'n2a', to: 'm2', pts: seg(3 * h - d, 3 * h) },
+      { id: 'p2b', from: 'm2', to: 'n2b', pts: seg(3 * h, 3 * h + d) },
+      { id: 'lobeR', from: 'n2b', to: 'n1a', pts: seg(3 * h + d, 5 * h - d) },
+    ],
+  };
+}
+const FIG8_ROUTE = ['p1a', 'p1b', 'lobeL', 'p2a', 'p2b', 'lobeR'];
+const FIG8_NO_BRIDGE = [
+  { op: 'set', edge: 'p1a', key: 'level', value: 0 },
+  { op: 'set', edge: 'p1b', key: 'level', value: 0 },
+  { op: 'join', keep: 'm2', drop: 'm1' },
+];
+
+// ---------- simulation ----------
+function createNetSim(net, params = {}) {
+  const p = { ...NDEF, ...params };
+  return { net, p, t: 0, k: 0, nextId: 0, cars: [], on: {}, collisions: 0, boxConflicts: 0,
+    blame: {}, lost: 0, waits: 0, occ: {}, done: 0, tripSum: 0, redRuns: 0, spawnAcc: 0 };
+}
+
+// Each car has its own random stream, so adding/removing a car elsewhere never changes this driver.
+function addCar(S, route, ri, s, v = 0, loop = true) {
+  const r = nRng((S.p.seed * 1000003 + S.nextId * 7919) >>> 0);
+  const c = { id: S.nextId++, route, ri, loop, s, v, acc: 0, len: S.p.len, odo: 0, r, z: [],
+    ho: new Float64Array(NH), hv: new Float64Array(NH), root: 'none', at: null, claim: null, brakeUntil: -1, born: S.t };
+  for (let j = 0; j < 6; j++) c.z.push(nGauss(r));
+  c.hv.fill(v);
+  S.cars.push(c);
+  return c;
+}
+
+// n cars spread evenly along a looping route, skipping junction boxes so nobody starts inside one
+function placeEven(S, route, n) {
+  const net = S.net, spans = [], clear = (n) => boxOf(S, n) / 2 + S.p.len;   // usable [ri, from, to] stretches
+  route.forEach((id, ri) => {
+    const e = net.edges[id];
+    const a = net.junctions.has(e.from) ? clear(e.from) : 0, b = net.junctions.has(e.to) ? e.len - clear(e.to) : e.len;
+    if (b > a) spans.push([ri, a, b]);
+  });
+  const total = spans.reduce((s, x) => s + x[2] - x[1], 0);
+  for (let i = 0; i < n; i++) {
+    let d = ((n - 1 - i) * total) / n, k = 0;
+    while (d >= spans[k][2] - spans[k][1]) { d -= spans[k][2] - spans[k][1]; k++; }
+    addCar(S, route, spans[k][0], spans[k][1] + d);
+  }
+  sortEdges(S);
+}
+
+const edgeOf = (c) => c.route[c.ri % c.route.length];
+const nextEdge = (c, j) => (c.loop || c.ri + j < c.route.length ? c.route[(c.ri + j) % c.route.length] : null);
+
+function nDrv(S, c) {
+  const p = S.p, m = (j) => nClamp(1 + p.spread * c.z[j], 0.5, 1.5), e = S.net.edges[edgeOf(c)];
+  let vm = e.vmax || p.vmax;
+  const nx = nextEdge(c, 1), ne = nx && S.net.edges[nx];
+  if (ne && ne.vmax && ne.vmax < vm && e.len - c.s < 60) vm = ne.vmax;   // slow down before a lower limit
+  return { v0: vm * m(0), T: p.T * m(1), s0: p.s0 * m(2), a: p.a * m(3), b: p.b * m(4),
+    tau: nClamp(p.tau * m(5), 0, N_TAU_MAX) };
+}
+
+function sortEdges(S) {
+  S.on = {};
+  for (const c of S.cars) (S.on[edgeOf(c)] ||= []).push(c);
+  for (const id in S.on) S.on[id].sort((x, y) => y.s - x.s);   // index 0 = front
+  for (const id in S.on) S.on[id].forEach((c, i) => (c.idx = i));
+}
+
+// car ahead along my route (through nodes), bumper-to-bumper gap now
+function netLeaderOf(S, c) {
+  const arr = S.on[edgeOf(c)];
+  if (c.idx > 0) { const L = arr[c.idx - 1]; return { L, gap: L.s - L.len - c.s }; }
+  let dist = S.net.edges[edgeOf(c)].len - c.s;
+  for (let j = 1; dist < LOOK; j++) {
+    const e = nextEdge(c, j);
+    if (!e) return null;
+    const a = S.on[e];
+    if (a && a.length) { const L = a[a.length - 1]; return L === c ? null : { L, gap: dist + L.s - L.len }; }
+    dist += S.net.edges[e].len;
+  }
+  return null;
+}
+
+// first junction ahead within the approach zone: {node, dist (front bumper to node), inEdge, outEdge}
+function junctionAhead(S, c) {
+  const net = S.net;
+  let e = edgeOf(c), dist = net.edges[e].len - c.s;
+  for (let j = 1; dist < S.p.approach; j++) {
+    const to = net.edges[e].to, nx = nextEdge(c, j);
+    if (net.junctions.has(to) && nx) return { node: to, dist, inEdge: e, outEdge: nx };
+    if (!nx) return null;
+    e = nx; dist += net.edges[e].len;
+  }
+  return null;
+}
+
+// may car c enter junction J now? Rules, in order:
+//  1. nothing crossing my path is inside the box
+//  2. a car that has already committed to a crossing movement keeps its slot
+//  3. priority: unsignalized -> bigger road first; then straight/right before left (permissive left yields to
+//     oncoming). The lower-priority driver waits for a ~5 s gap; the higher one ignores it until it commits.
+//  4. equal priority: first come first served between the FRONT cars of each approach (a car stuck behind the
+//     front car can't go anyway, so its claim must not block others)
+//  5. room past the box (don't block the box)
+// two cars in the box conflict if their paths cross. Merging into the same exit is fine once one of them is past
+// the node: the other is simply following it (car-following handles the gap)
+function boxClash(net, node, a, b) {
+  if (a.outEdge === b.outEdge && (a.past || b.past)) return false;
+  return movesConflict(net, node, a.inEdge, a.outEdge, b.inEdge, b.outEdge);
+}
+function moveLevel(S, node, i, o, signal) {
+  const left = turnAngle(S.net, i, o) > 0.5 ? 0 : 1;
+  return (signal ? 0 : 10 * (S.net.edges[i].rank || 1)) + left;
+}
+function mayEnter(S, c, J) {
+  const cf = (i, o) => movesConflict(S.net, J.node, J.inEdge, J.outEdge, i, o);
+  const signal = !!S.net.signals[J.node], mine = moveLevel(S, J.node, J.inEdge, J.outEdge, signal);
+  for (const o of S.occ[J.node] || []) if (boxClash(S.net, J.node, J, o)) return false;
+  // only the FRONT car of each other approach matters: a car stuck behind it can't enter anyway, and letting
+  // a queued car's claim block others deadlocks the junction
+  const head = {};
+  for (const o of S.cars) {   // shortcut: O(cars) per approaching car; index claims per node when networks get big
+    const k = o.claim;
+    if (o === c || !k || k.node !== J.node || k.inEdge === J.inEdge || k.inside || (k.red && !k.go)) continue;
+    if (!head[k.inEdge] || k.dist < head[k.inEdge].claim.dist) head[k.inEdge] = o;
+  }
+  for (const id in head) {
+    const o = head[id], k = o.claim;
+    if (!cf(k.inEdge, k.outEdge)) continue;
+    if (k.go) return false;
+    const lv = moveLevel(S, J.node, k.inEdge, k.outEdge, signal);
+    if (lv > mine) { if (k.dist < 15 || k.dist / Math.max(o.v, 0.5) < 5) return false; continue; }
+    if (lv < mine) continue;
+    if (k.t < c.claim.t || (k.t === c.claim.t && o.id < c.id)) return false;
+  }
+  // don't block the box: need room for my whole car past the box on the exit edge
+  const exit = S.on[J.outEdge];
+  if (exit && exit.length) {
+    const tail = exit[exit.length - 1];
+    if (tail.s - tail.len < boxOf(S, J.node) / 2 + c.len + 1) return false;
+  }
+  return true;
+}
+
+function stepNet(S) {
+  const p = S.p, dt = p.dt, net = S.net;
+  const roots = [];
+  for (const c of S.cars) {
+    const d = nDrv(S, c);
+    const lag = Math.min(Math.round(d.tau / dt), NH - 1, S.k), h = (S.k - lag) % NH;
+    const myMoved = c.odo - c.ho[h], ov = c.hv[h];   // driver acts on what it saw tau ago
+    let acc = d.a * (1 - Math.pow(ov / d.v0, 4)), why = 'free', lead = null, at = null;
+
+    const LD = netLeaderOf(S, c);
+    if (LD) {
+      const L = LD.L, gapSeen = LD.gap - (L.odo - L.ho[h]) + myMoved;
+      let a1 = nIdm(ov, ov - L.hv[h], gapSeen, d.v0, d.T, d.s0, d.a, d.b);
+      if (LD.gap < d.s0) a1 = Math.min(a1, nIdm(c.v, c.v - L.v, LD.gap, d.v0, d.T, d.s0, d.a, d.b));
+      if (c.v > L.v) {   // looming reflex, no delay (see engine-implementation.md)
+        const need = (c.v * c.v - L.v * L.v) / (2 * Math.max(LD.gap - 0.5, 0.05));
+        if (need > d.b) a1 = Math.min(a1, -need);
+      }
+      if (a1 < acc) { acc = a1; why = 'leader'; lead = L; }
+    }
+
+    const J = junctionAhead(S, c);
+    if (J) {
+      if (!c.claim || c.claim.node !== J.node) c.claim = { node: J.node, inEdge: J.inEdge, outEdge: J.outEdge, t: S.t, go: false, inside: false };
+      c.claim.dist = J.dist;
+      const bx = boxOf(S, J.node), stopAt = J.dist - bx / 2 - 0.5;   // stop line
+      const edge = J.dist - bx / 2, sig = signalState(S, J.node, J.inEdge);
+      c.claim.red = sig === 'R';
+      // re-checked every step until inside: a box that fills up (spillback) stops anyone who can still stop
+      // before the box edge with hard (not emergency) braking
+      if (!c.claim.inside) {
+        const mustGo = c.v > 0.5 && edge < (c.v * c.v) / (2 * 6);
+        if (sig === 'R') { c.claim.go = mustGo; if (mustGo && !c.claim.ran) { c.claim.ran = true; S.redRuns++; } }
+        // shortcut: one comfortable-stop rule for yellow; per-driver yellow aggressiveness comes with driver traits
+        else if (sig === 'Y') c.claim.go = c.claim.go && edge < (c.v * c.v) / (2 * 3);
+        else c.claim.go = mustGo || mayEnter(S, c, J);
+      }
+      if (!c.claim.go) {
+        const a2 = nIdm(ov, ov, stopAt + myMoved, d.v0, d.T, 0.5, d.a, d.b);
+        if (a2 < acc) { acc = a2; why = sig === 'R' || sig === 'Y' ? 'signal' : 'junction'; at = J.node; lead = null; }
+        if (c.v < 0.5) S.waits++;
+      } else {
+        // take turns at turning speed (~25 km/h for a gentle turn, ~15 km/h for a right angle)
+        const ta = Math.abs(turnAngle(net, J.inEdge, J.outEdge));
+        if (ta > 0.5) {
+          const vt = ta > 1.2 ? 4.5 : 7, need = (c.v * c.v - vt * vt) / (2 * Math.max(edge, 1));
+          if (need > 0.3 && -need < acc) { acc = -need; why = 'turn'; lead = null; }
+        }
+      }
+    }
+
+    acc += p.noise * nGauss(c.r);
+    if (S.t < c.brakeUntil) acc = Math.min(acc, -3);
+    c.acc = nClamp(acc, -N_B_EMERG, d.a * 1.5);
+
+    // blame (11j): lost time = time not spent at desired speed, charged to the root cause
+    let root = c.root, rat = c.at;
+    if (why === 'junction' || why === 'signal') { root = why === 'signal' ? 'red light' : 'junction wait'; rat = at; }
+    else if (why === 'turn') { root = 'none'; rat = null; }   // slowing to turn is normal driving, not delay
+    else if (why === 'leader') {
+      if (lead.root === 'none') { root = 'car-following'; rat = edgeOf(c); } else { root = lead.root; rat = lead.at; }
+    } else if (c.v > 0.95 * d.v0) { root = 'none'; rat = null; }
+    roots.push([c, root, rat]);
+    const loss = dt * Math.max(0, 1 - c.v / d.v0);
+    if (loss > 0 && root !== 'none') { const key = `${root} @ ${rat}`; S.blame[key] = (S.blame[key] || 0) + loss; S.lost += loss; }
+  }
+  for (const [c, root, rat] of roots) { c.root = root; c.at = rat; }   // order-independent
+
+  // integrate + move across nodes
+  const gone = [];
+  for (const c of S.cars) {
+    const v1 = c.v + c.acc * dt;
+    const ds = v1 < 0 ? (c.v > 0 ? -(c.v * c.v) / (2 * c.acc) : 0) : c.v * dt + 0.5 * c.acc * dt * dt;
+    c.v = Math.max(0, v1); c.s += ds; c.odo += ds;
+    while (c.s >= net.edges[edgeOf(c)].len) {
+      c.s -= net.edges[edgeOf(c)].len;
+      if (!nextEdge(c, 1)) { gone.push(c); S.done++; S.tripSum += S.t - c.born; break; }
+      c.ri++;
+      if (c.loop && c.ri >= c.route.length) c.ri -= c.route.length;
+    }
+  }
+  if (gone.length) S.cars = S.cars.filter((c) => !gone.includes(c));
+  sortEdges(S);
+
+  // non-overlap check: any hit is an engine bug, counted and shown (never silently ok)
+  for (const c of S.cars) {
+    const LD = netLeaderOf(S, c);
+    // a car that just turned in from a side road still has its rear on that road, not on my path
+    const fromSide = LD && c.idx === 0 && LD.L.s < LD.L.len && LD.L.route[LD.L.ri - 1] !== edgeOf(c);
+    if (LD && LD.gap < -0.05 && !fromSide) {
+      S.collisions++;
+      S.lastHit = { t: S.t, car: c.id, edge: edgeOf(c), s: c.s, v: c.v, leader: LD.L.id, ledge: edgeOf(LD.L), ls: LD.L.s, gap: LD.gap, idx: c.idx };
+      if (c.idx > 0) { c.s = LD.L.s - LD.L.len - 0.05; c.v = Math.min(c.v, LD.L.v); }
+    }
+  }
+
+  // junction box occupancy; two approaches inside the same box at once = conflict (must stay 0)
+  S.occ = {};
+  for (const c of S.cars) {
+    const e = net.edges[edgeOf(c)], prev = c.ri > 0 || c.loop ? c.route[(c.ri - 1 + c.route.length) % c.route.length] : null;
+    if (net.junctions.has(e.to) && e.len - c.s < boxOf(S, e.to) / 2 && nextEdge(c, 1)) (S.occ[e.to] ||= []).push({ id: c.id, inEdge: edgeOf(c), outEdge: nextEdge(c, 1) });
+    else if (net.junctions.has(e.from) && c.s - c.len < boxOf(S, e.from) / 2 && prev) (S.occ[e.from] ||= []).push({ id: c.id, inEdge: prev, outEdge: edgeOf(c), past: true });
+    if (c.claim) {
+      const inBox = (S.occ[c.claim.node] || []).some((o) => o.id === c.id);
+      if (inBox) c.claim.inside = true;
+      else if (c.claim.inside) c.claim = null;   // left the box
+    }
+  }
+  for (const id in S.occ) {   // two crossing movements inside the same box at once = conflict (must stay 0)
+    const L = S.occ[id];
+    if (L.some((a, i) => L.some((b, j) => j > i && boxClash(net, id, a, b)))) S.boxConflicts++;
+  }
+
+  S.k++; S.t += dt;
+  const hi = S.k % NH;
+  for (const c of S.cars) { c.ho[hi] = c.odo; c.hv[hi] = c.v; }
+}
+
+function netStats(S) {
+  let sum = 0, min = Infinity;
+  for (const c of S.cars) { sum += c.v; min = Math.min(min, c.v); }
+  const n = S.cars.length;
+  return { n, mean: n ? sum / n : 0, min: n ? min : 0 };
+}
+
+// root causes ranked by vehicle-seconds lost
+function topBlame(S, k = 5) {
+  return Object.entries(S.blame).sort((a, b) => b[1] - a[1]).slice(0, k)
+    .map(([why, s]) => ({ why, secs: s, share: S.lost ? s / S.lost : 0 }));
+}
+
+if (typeof module !== 'undefined') module.exports = { NDEF, buildNet, edgePoint, ringBase, fig8Base, FIG8_ROUTE,
+  FIG8_NO_BRIDGE, createNetSim, addCar, placeEven, stepNet, netStats, topBlame, nRng, sortEdges, netLeaderOf,
+  movesConflict, turnAngle, signalState, edgeDir };

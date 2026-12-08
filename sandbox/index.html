@@ -1,0 +1,309 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Traffic98 - Sandbox</title>
+<link rel="stylesheet" href="https://unpkg.com/98.css@0.1.21/dist/98.css">
+<style>
+  body { background: #008080; margin: 0; padding: 16px; font-size: 11px; }
+  .window { width: fit-content; }
+  .menu { display: flex; gap: 2px; padding: 2px 2px 3px; }
+  .menu span { padding: 2px 6px; }
+  .menu span:hover { background: #000080; color: #fff; }
+  .toolbar { display: flex; gap: 2px; align-items: center; padding: 2px; border-bottom: 1px solid #808080; box-shadow: 0 1px 0 #fff; margin-bottom: 6px; }
+  .toolbar button { min-width: 0; padding: 2px 8px; }
+  .toolbar .sep { width: 2px; height: 20px; border-left: 1px solid #808080; border-right: 1px solid #fff; margin: 0 4px; }
+  .main { display: flex; gap: 6px; }
+  .pad { flex: none; background: #bdbdbd; padding: 2px; }
+  canvas { display: block; width: 640px; background: #6f8f5f; image-rendering: pixelated; }
+  .side { width: 250px; display: flex; flex-direction: column; gap: 6px; }
+  .row { display: grid; grid-template-columns: 82px 1fr 52px; align-items: center; gap: 4px; margin: 3px 0; }
+  .row input[type=range] { width: 100%; }
+  .row output { text-align: right; }
+  fieldset { margin: 0; }
+  .status-bar-field { white-space: nowrap; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="title-bar">
+    <div class="title-bar-text" id="title">Traffic98 - Sandbox</div>
+    <div class="title-bar-controls"><button aria-label="Minimize"></button><button aria-label="Maximize"></button><button aria-label="Close"></button></div>
+  </div>
+  <div class="window-body" style="margin: 2px 3px 3px">
+    <div class="menu"><span><u>F</u>ile</span><span><u>E</u>dit</span><span><u>V</u>iew</span><span><u>S</u>imulate</span><span><u>H</u>elp</span></div>
+    <div class="toolbar">
+      <label for="track">Track:</label>
+      <select id="track"><option value="ring">Ring road</option><option value="signal">Signal approach</option><option value="fig8" selected>Figure-8 (bridge test)</option></select>
+      <div class="sep"></div>
+      <button id="run">Pause</button>
+      <button id="stepBtn">Step</button>
+      <button id="reset">Reset</button>
+      <div class="sep"></div>
+      <button id="brake" title="Make the outlined driver brake hard for 2 s">Tap brakes</button>
+      <div class="sep"></div>
+      <label for="speed">Time:</label>
+      <select id="speed"><option value="1">1x</option><option value="4" selected>4x</option><option value="16">16x</option></select>
+    </div>
+    <div class="main">
+      <div class="pad sunken-panel"><canvas id="cv" width="640" height="560"></canvas></div>
+      <div class="side">
+        <fieldset data-track="ring"><legend>Road</legend>
+          <div class="row"><label>Cars</label><input id="n" type="range" min="4" max="40" step="1"><output></output></div>
+        </fieldset>
+        <fieldset data-track="signal"><legend>Signal &amp; Demand</legend>
+          <div class="row"><label>Demand</label><input id="demand" type="range" min="100" max="1800" step="50"><output></output></div>
+          <div class="row"><label>Cycle</label><input id="cycle" type="range" min="40" max="180" step="5"><output></output></div>
+          <div class="row"><label>Green</label><input id="green" type="range" min="10" max="120" step="1"><output></output></div>
+          <div class="row"><label>Yellow</label><input id="yellow" type="range" min="3" max="6" step="0.5"><output></output></div>
+        </fieldset>
+        <fieldset data-track="fig8"><legend>Network</legend>
+          <div class="row"><label>Cars</label><input id="n8" type="range" min="4" max="60" step="1"><output></output></div>
+          <div class="field-row"><input type="checkbox" id="bridgeChk" checked><label for="bridgeChk">Bridge at the crossing</label></div>
+        </fieldset>
+        <fieldset><legend>Driver Properties</legend>
+          <div class="row"><label>Speed limit</label><input id="vmax" type="range" min="20" max="90" step="5"><output></output></div>
+          <div class="row"><label>Time gap</label><input id="T" type="range" min="0.5" max="2.5" step="0.1"><output></output></div>
+          <div class="row"><label>Min gap</label><input id="s0" type="range" min="0.5" max="5" step="0.1"><output></output></div>
+          <div class="row"><label>Accel</label><input id="a" type="range" min="0.5" max="3.5" step="0.1"><output></output></div>
+          <div class="row"><label>Comfy brake</label><input id="b" type="range" min="0.5" max="4" step="0.1"><output></output></div>
+          <div class="row"><label>Reaction</label><input id="tau" type="range" min="0" max="1.5" step="0.05"><output></output></div>
+          <div class="row"><label>Sloppiness</label><input id="noise" type="range" min="0" max="1" step="0.05"><output></output></div>
+          <div class="row"><label>Driver mix</label><input id="spread" type="range" min="0" max="0.4" step="0.01"><output></output></div>
+        </fieldset>
+        <fieldset><legend>Readout</legend>
+          <div id="readout" style="line-height:1.6"></div>
+        </fieldset>
+      </div>
+    </div>
+  </div>
+  <div class="status-bar">
+    <p class="status-bar-field" id="sbCars"></p>
+    <p class="status-bar-field" id="sbTime"></p>
+    <p class="status-bar-field" id="sbFlow"></p>
+    <p class="status-bar-field" id="sbCol"></p>
+  </div>
+</div>
+
+<script src="sim.js"></script>
+<script src="net.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const units = { n: '', n8: '', vmax: ' km/h', demand: ' veh/h', cycle: ' s', green: ' s', yellow: ' s',
+  T: ' s', s0: ' m', a: ' m/s²', b: ' m/s²', tau: ' s', noise: '', spread: '' };
+const params = { ...DEFAULTS, vmax: 50, demand: 700, n8: 30 };   // UI holds km/h
+let S, running = true, trail = [];
+
+function simParams() { return { ...params, track: $('track').value, vmax: params.vmax / 3.6 }; }
+const isNet = () => S.p.track === 'fig8';
+function reset() {
+  if ($('track').value === 'fig8') {
+    const edits = $('bridgeChk').checked ? [] : FIG8_NO_BRIDGE;   // removing the bridge is just an edit on the base map
+    S = createNetSim(buildNet(fig8Base(), edits), simParams());
+    placeEven(S, FIG8_ROUTE, params.n8);
+  } else S = createSim(simParams());
+  trail = [];
+  document.querySelectorAll('[data-track]').forEach((f) => (f.hidden = f.dataset.track !== S.p.track));
+  $('title').textContent = { signal: 'Traffic98 - Signal Approach (queue discharge test)',
+    ring: 'Traffic98 - Ring Road (Sugiyama test)', fig8: 'Traffic98 - Figure-8 (bridge / junction test)' }[S.p.track];
+}
+function showVal(key) { $(key).value = params[key]; $(key).nextElementSibling.textContent = params[key] + units[key]; }
+
+for (const key of Object.keys(units)) {
+  showVal(key);
+  $(key).oninput = () => {
+    params[key] = +$(key).value;
+    params.green = Math.min(params.green, params.cycle - params.yellow - 5);   // keep some red
+    showVal(key); showVal('green');
+    if (key === 'n' || key === 'n8') reset(); else S.p = { ...S.p, ...simParams(), seed: S.p.seed };
+  };
+}
+$('track').onchange = reset;
+$('bridgeChk').onchange = reset;
+$('run').onclick = () => { running = !running; $('run').textContent = running ? 'Pause' : 'Run'; };
+$('stepBtn').onclick = () => { running = false; $('run').textContent = 'Run'; tick(); };
+$('reset').onclick = () => { params.seed = (params.seed || 1) + 1; reset(); };
+$('brake').onclick = () => tapBrakes(S, testIdx(), 2);
+// ring: car 0; signal: the car nearest mid-approach
+function testIdx() {
+  if (S.p.track !== 'signal') return 0;
+  let best = 0, bd = Infinity;
+  S.cars.forEach((c, i) => { const d = Math.abs(c.x - 250); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+
+const cv = $('cv'), g = cv.getContext('2d');
+const FONT = '11px "Pixelated MS Sans Serif", Tahoma, sans-serif';
+const speedColor = (v) => (v < 0.1 ? '#ff0000' : v < 0.5 ? '#ffff00' : '#00ff00');
+const darkColor = (v) => (v < 0.1 ? '#ff0000' : v < 0.5 ? '#c08000' : '#008000');
+
+function carRect(len, rel, braking, outlined) {
+  g.fillStyle = speedColor(rel); g.fillRect(-4, -len / 2, 8, len);
+  g.fillStyle = '#000'; g.fillRect(-4, len / 2 - 2, 8, 2);                     // front (+y = travel)
+  if (braking) { g.fillStyle = '#800000'; g.fillRect(-4, -len / 2, 8, 2); }   // brake lights at rear
+  if (outlined) { g.strokeStyle = '#000080'; g.lineWidth = 2; g.strokeRect(-6, -len / 2 - 2, 12, len + 4); }
+}
+
+function drawRing() {
+  const R = 220, CX = 320, CY = 280, LANE = 14;
+  g.lineWidth = LANE + 6; g.strokeStyle = '#4a4a4a';
+  g.beginPath(); g.arc(CX, CY, R, 0, 2 * Math.PI); g.stroke();
+  g.lineWidth = 1; g.strokeStyle = '#d8d8d8';
+  for (const off of [-(LANE / 2 + 2), LANE / 2 + 2]) { g.beginPath(); g.arc(CX, CY, R + off, 0, 2 * Math.PI); g.stroke(); }
+  g.strokeStyle = '#ffff00'; g.beginPath(); g.moveTo(CX + R - 12, CY); g.lineTo(CX + R + 12, CY); g.stroke();
+  const L = S.p.length, carPx = (S.p.len / L) * 2 * Math.PI * R;
+  S.cars.forEach((c, i) => {
+    const th = ((c.x % L) / L) * 2 * Math.PI;
+    g.save(); g.translate(CX + R * Math.cos(th), CY + R * Math.sin(th)); g.rotate(th);
+    carRect(carPx, c.v / S.p.vmax, c.acc < -1, i === 0);
+    g.restore();
+  });
+  g.fillStyle = '#000'; g.font = FONT; g.textAlign = 'center';
+  g.fillText(`Ring ${L} m, ${S.cars.length} cars`, CX, CY - 4);
+  g.fillText('Outlined car = test driver', CX, CY + 12);
+}
+
+// Signal: road strip on top (last 380 m of approach + 100 m downstream), time-space diagram below.
+const X0 = 20, X1 = 500, PX = 600 / (X1 - X0), ROADY = 50, WIN = 240;
+const sx = (x) => 20 + (x - X0) * PX;
+const lightColor = { R: '#ff0000', Y: '#ffff00', G: '#00ff00' };
+
+function drawSignal() {
+  const p = S.p, ph = phase(p, S.t);
+  g.fillStyle = '#4a4a4a'; g.fillRect(0, ROADY - 10, 640, 20);
+  g.fillStyle = '#d8d8d8'; g.fillRect(0, ROADY - 10, 640, 1); g.fillRect(0, ROADY + 9, 640, 1);
+  g.fillStyle = '#fff'; g.fillRect(sx(p.stopX) - 1, ROADY - 10, 3, 20);       // stop bar
+  g.fillStyle = '#000'; g.fillRect(sx(p.stopX) - 6, ROADY - 38, 12, 26);      // signal head
+  ['R', 'Y', 'G'].forEach((k, j) => { g.fillStyle = ph === k ? lightColor[k] : '#303030'; g.fillRect(sx(p.stopX) - 3, ROADY - 35 + j * 8, 6, 6); });
+  const ti = testIdx();
+  S.cars.forEach((c, i) => {
+    if (c.x < X0 - 5 || c.x > X1 + 5) return;
+    g.save(); g.translate(sx(c.x - c.len / 2), ROADY); g.rotate(-Math.PI / 2);
+    carRect(c.len * PX, c.v / p.vmax, c.acc < -1, i === ti);
+    g.restore();
+  });
+  g.fillStyle = '#000'; g.font = FONT; g.textAlign = 'left';
+  g.fillText('Approach  \u2192', 6, 18);
+  g.textAlign = 'center'; g.fillText('stop line', sx(p.stopX), ROADY + 24);
+  if (S.waiting > 0) { g.textAlign = 'left'; g.fillStyle = '#800000'; g.fillText(`+${S.waiting} queued off-screen`, 6, ROADY + 24); }
+
+  // time-space diagram: distance up, time right; one dot per car per 0.5 s, coloured by speed
+  const TOP = 100, BOT = 536, LEFT = 44, RIGHT = 630, W = RIGHT - LEFT;
+  const ty = (x) => BOT - ((x - X0) / (X1 - X0)) * (BOT - TOP), tx = (t) => RIGHT - ((S.t - t) / WIN) * W;
+  g.fillStyle = '#c0c0c0'; g.fillRect(0, TOP - 16, 640, 560 - TOP + 16);
+  g.fillStyle = '#fff'; g.fillRect(LEFT, TOP, W, BOT - TOP);
+  g.strokeStyle = '#808080'; g.lineWidth = 1; g.strokeRect(LEFT - 0.5, TOP - 0.5, W + 1, BOT - TOP + 1);
+  for (let px = 0; px < W; px += 2) {
+    g.fillStyle = lightColor[phase(p, S.t - ((W - px) / W) * WIN)];
+    g.fillRect(LEFT + px, ty(p.stopX) - 1, 2, 3);
+  }
+  for (const smp of trail) {
+    if (smp.t < S.t - WIN) continue;
+    const x = tx(smp.t);
+    for (let k = 0; k < smp.xs.length; k++) {
+      if (smp.xs[k] < X0 || smp.xs[k] > X1) continue;
+      g.fillStyle = darkColor(smp.vs[k] / p.vmax);
+      g.fillRect(x, ty(smp.xs[k]), 2, 2);
+    }
+  }
+  g.fillStyle = '#000'; g.textAlign = 'left';
+  g.fillText('Time-space diagram, last 4 min. One dotted line per car; flat = stopped.', LEFT, TOP - 4);
+  g.textAlign = 'right';
+  for (const d of [100, 200, 300, 400, 500]) g.fillText(`${d - p.stopX} m`, LEFT - 3, ty(d) + 4);
+  g.textAlign = 'center'; g.fillText('-4 min', LEFT + 16, BOT + 14); g.fillText('now', RIGHT - 10, BOT + 14);
+}
+
+// Network view: fit to canvas, draw by level (ground first, then bridges with a dark edge so the overpass reads).
+function drawNet() {
+  const net = S.net, xs = [], ys = [];
+  for (const e of net.list) for (const [x, y] of e.pts) { xs.push(x); ys.push(y); }
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const sc = Math.min(600 / (maxX - minX), 480 / (maxY - minY));
+  const P = (x, y) => [20 + (x - minX) * sc, 50 + (y - minY) * sc];
+  const levels = [...new Set(net.list.map((e) => e.level))].sort((a, b) => a - b);
+  for (const lv of levels) {
+    for (const e of net.list.filter((x) => x.level === lv)) {
+      const path = () => { g.beginPath(); e.pts.forEach(([x, y], i) => { const q = P(x, y); i ? g.lineTo(...q) : g.moveTo(...q); }); };
+      if (lv > 0) { g.lineWidth = 24; g.strokeStyle = '#202020'; path(); g.stroke(); }
+      g.lineWidth = 18; g.strokeStyle = lv > 0 ? '#707070' : '#4a4a4a'; path(); g.stroke();
+    }
+    for (const c of S.cars) {
+      const e = net.edges[c.route[c.ri % c.route.length]];
+      if (e.level !== lv) continue;
+      const pt = edgePoint(e, Math.max(0, c.s - c.len / 2)), q = P(pt.x, pt.y);
+      g.save(); g.translate(...q); g.rotate(pt.th - Math.PI / 2);
+      carRect(c.len * sc, c.v / S.p.vmax, c.acc < -1, c === S.cars[0]);
+      g.restore();
+    }
+  }
+  for (const id of net.junctions) {   // junction marker
+    const q = P(net.nodes[id].x, net.nodes[id].y);
+    g.strokeStyle = '#ffff00'; g.lineWidth = 1; g.strokeRect(q[0] - S.p.box / 2 * sc, q[1] - S.p.box / 2 * sc, S.p.box * sc, S.p.box * sc);
+  }
+  g.fillStyle = '#000'; g.font = FONT; g.textAlign = 'left';
+  g.fillText(net.junctions.size ? 'No bridge: the crossing is a junction, drivers take turns (yellow box).'
+    : 'Bridge: the lighter road passes over. Cars on the two levels never see each other.', 8, 18);
+}
+
+function draw() {
+  g.fillStyle = '#6f8f5f'; g.fillRect(0, 0, cv.width, cv.height);
+  if (S.p.track === 'ring') drawRing(); else if (isNet()) drawNet(); else drawSignal();
+}
+
+function readout() {
+  if (isNet()) return netReadout();
+  const st = stats(S);
+  let stopped = 0; for (const c of S.cars) if (c.v < 0.5) stopped++;
+  let html = `Mean speed: ${(st.mean * 3.6).toFixed(1)} km/h<br>Stopped: ${stopped}<br>`;
+  if (S.p.track === 'signal') {
+    const sat = saturation(S), cap = 1840 * S.p.green / S.p.cycle;
+    html += `Avg delay: ${st.delay ? st.delay.toFixed(1) + ' s/veh' : '--'}<br>` +
+      `Capacity (est): ${cap.toFixed(0)} veh/h<br>Demand/capacity: ${(S.p.demand / cap).toFixed(2)}<br>` +
+      `Sat. flow: ${sat ? sat.satFlow.toFixed(0) + ' veh/h' : 'needs 10+ car queues'}<br>` +
+      `Lost time: ${sat ? sat.lost.toFixed(1) + ' s' : '--'}<br>Ran red: ${S.redRunners}`;
+  } else html += `Slowest car: ${(st.min * 3.6).toFixed(1)} km/h<br>Speed spread: ${st.std.toFixed(2)} m/s`;
+  $('readout').innerHTML = html;   // numbers only, innerHTML is safe here
+  $('sbCars').textContent = `Cars: ${S.cars.length}`;
+  $('sbTime').textContent = `Sim ${new Date(S.t * 1000).toISOString().substr(11, 8)}`;
+  $('sbFlow').textContent = `Flow: ${st.flow ? st.flow.toFixed(0) + ' veh/h' : '--'}`;
+  $('sbCol').textContent = `Collisions: ${S.collisions}`;
+}
+
+// "Why is it slow?" (11j): lost time charged to root causes, biggest first
+function netReadout() {
+  const st = netStats(S);
+  let stopped = 0; for (const c of S.cars) if (c.v < 0.5) stopped++;
+  const why = topBlame(S, 3).map((b) => `&nbsp;${(b.share * 100).toFixed(0)}% ${b.why}`).join('<br>') || '&nbsp;--';
+  $('readout').innerHTML = `Mean speed: ${(st.mean * 3.6).toFixed(1)} km/h<br>Stopped: ${stopped}<br>` +
+    `Junctions: ${S.net.junctions.size}<br>Crossing conflicts: ${S.boxConflicts}<br>` +
+    `Time lost: ${(S.lost / 3600).toFixed(2)} veh-h<br><b>Why slow (root cause):</b><br>${why}`;   // ids/numbers only
+  $('sbCars').textContent = `Cars: ${S.cars.length}`;
+  $('sbTime').textContent = `Sim ${new Date(S.t * 1000).toISOString().substr(11, 8)}`;
+  $('sbFlow').textContent = `Waits: ${S.waits ? (S.waits * S.p.dt).toFixed(0) + ' car-s' : '0'}`;
+  $('sbCol').textContent = `Collisions: ${S.collisions}`;
+}
+
+function tick() {
+  if (isNet()) return stepNet(S);
+  step(S);
+  if (S.p.track === 'signal' && S.k % 5 === 0) {
+    trail.push({ t: S.t, xs: S.cars.map((c) => c.x), vs: S.cars.map((c) => c.v) });
+    while (trail.length && trail[0].t < S.t - WIN) trail.shift();
+  }
+}
+
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const real = Math.min((now - last) / 1000, 0.1); last = now;
+  if (running) {
+    acc += real * +$('speed').value;
+    while (acc >= S.p.dt) { tick(); acc -= S.p.dt; }
+  }
+  draw(); readout();
+  requestAnimationFrame(frame);
+}
+reset(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

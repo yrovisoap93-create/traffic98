@@ -1,0 +1,552 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Traffic98 - Map</title>
+<link rel="stylesheet" href="https://unpkg.com/98.css@0.1.21/dist/98.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-size: 11px; }
+  #map { position: absolute; inset: 0; background: #008080; }
+  .window.float { position: absolute; z-index: 5; }
+  .title-bar { cursor: move; user-select: none; }
+  .menu { display: flex; gap: 2px; padding: 2px 2px 3px; }
+  .menu span { padding: 2px 6px; }
+  .menu span:hover { background: #000080; color: #fff; }
+  .toolbar { display: flex; gap: 3px; align-items: center; padding: 2px; flex-wrap: wrap; }
+  .toolbar button { min-width: 0; padding: 2px 8px; }
+  .sep { width: 2px; height: 20px; border-left: 1px solid #808080; border-right: 1px solid #fff; margin: 0 3px; }
+  .row { display: grid; grid-template-columns: 78px 1fr 62px; align-items: center; gap: 4px; margin: 3px 0; }
+  .row input[type=range] { width: 100%; }
+  .row output { text-align: right; }
+  fieldset { margin: 4px 0 0; }
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+  .status-bar-field { white-space: nowrap; }
+  #diag table { width: 100%; border-collapse: collapse; }
+  #diag td { padding: 1px 4px; white-space: nowrap; }
+  #diag tr.hit:hover { background: #000080; color: #fff; cursor: pointer; }
+  .bar { display: inline-block; height: 8px; background: #000080; vertical-align: middle; }
+  .legend { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border: 1px solid #000; vertical-align: middle; margin-right: 2px; }
+  #busy { position: absolute; z-index: 9; left: 50%; top: 40%; transform: translateX(-50%); }
+  .maplibregl-ctrl-attrib { font-size: 10px; }
+  [hidden] { display: none !important; }
+  button.on { box-shadow: inset -1px -1px #fff, inset 1px 1px #0a0a0a, inset -2px -2px #dfdfdf, inset 2px 2px #808080; background: #d8d8d8; }
+  #props .row { grid-template-columns: 70px 1fr 48px; }
+  #props table, #abTable { width: 100%; border-collapse: collapse; }
+  #abTable td, #abTable th { padding: 1px 4px; text-align: right; white-space: nowrap; }
+  #abTable td:first-child, #abTable th:first-child { text-align: left; }
+  .prog { height: 14px; background: #fff; box-shadow: inset -1px -1px #fff, inset 1px 1px #808080; padding: 2px; }
+  .prog div { height: 100%; background: repeating-linear-gradient(90deg, #000080 0 8px, transparent 8px 10px); width: 0; }
+  .btns { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+  .note { color: #444; margin: 3px 0; }
+  #editsRow { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="window float" id="ctl" style="left: 12px; top: 12px; width: 330px">
+  <div class="title-bar">
+    <div class="title-bar-text" id="title">Traffic98 - Map</div>
+    <div class="title-bar-controls"><button aria-label="Minimize" id="minCtl"></button><button aria-label="Maximize"></button><button aria-label="Close"></button></div>
+  </div>
+  <div class="window-body" style="margin: 2px 3px 3px" id="ctlBody">
+    <div class="menu"><span><u>F</u>ile</span><span><u>V</u>iew</span><span><u>S</u>imulate</span><span><u>H</u>elp</span></div>
+    <div class="toolbar">
+      <button id="run">Pause</button>
+      <select id="speed"><option value="1">1x</option><option value="2">2x</option><option value="5" selected>5x</option><option value="10">10x</option><option value="20">20x</option></select>
+      <button id="reset">Reset</button>
+      <div class="sep"></div>
+      <button id="here" title="Load the roads inside the current view from OpenStreetMap">Simulate this view</button>
+      <button id="editBtn" title="Click a junction to change its signal or close an approach">Edit roads</button>
+    </div>
+    <div class="row"><label for="vph">Traffic</label><input id="vph" type="range" min="200" max="4000" step="100" value="1500"><output id="vphO"></output></div>
+    <fieldset>
+      <legend>View</legend>
+      <div class="checks">
+        <label><input type="checkbox" id="vAerial" checked><label for="vAerial">Aerial photo</label></label>
+        <label><input type="checkbox" id="vBld" checked><label for="vBld">3D buildings</label></label>
+        <label><input type="checkbox" id="vTer"><label for="vTer">Terrain (hills)</label></label>
+        <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
+      </div>
+      <div class="row" style="margin-top:6px"><label for="colorBy">Color cars</label>
+        <select id="colorBy"><option value="speed">by speed</option><option value="cause">by cause</option></select><span></span></div>
+      <div class="legend" id="legend"></div>
+      <div id="editsRow"><span id="editsTxt">No edits - this is the map as OSM has it.</span><button id="undoAll" disabled>Undo all</button></div>
+    </fieldset>
+    <div class="status-bar" style="margin-top: 6px">
+      <p class="status-bar-field" id="sCars">0 cars</p>
+      <p class="status-bar-field" id="sTime">0:00</p>
+      <p class="status-bar-field" id="sMean">-- km/h</p>
+      <p class="status-bar-field" id="sOk" title="collisions / crossing conflicts (must be 0)">ok</p>
+    </div>
+  </div>
+</div>
+
+<div class="window float" id="diag" style="right: 12px; top: 12px; width: 330px">
+  <div class="title-bar">
+    <div class="title-bar-text">Diagnose - where time is lost</div>
+    <div class="title-bar-controls"><button aria-label="Minimize" id="minDiag"></button><button aria-label="Close"></button></div>
+  </div>
+  <div class="window-body" style="margin: 2px 3px 3px" id="diagBody">
+    <div class="sunken-panel" style="height: 150px; overflow: auto; background: #fff">
+      <table><tbody id="diagRows"></tbody></table>
+    </div>
+    <p style="margin: 4px 0 0" id="diagFoot">Click a row to fly there.</p>
+  </div>
+</div>
+
+<div class="window float" id="props" hidden style="left: 360px; top: 12px; width: 300px">
+  <div class="title-bar">
+    <div class="title-bar-text" id="pTitle">Junction Properties</div>
+    <div class="title-bar-controls"><button aria-label="Close" id="pX"></button></div>
+  </div>
+  <div class="window-body" style="margin: 2px 3px 3px">
+    <fieldset><legend>Control</legend>
+      <div class="field-row"><input type="radio" name="ctl" id="pSig"><label for="pSig">Traffic signal</label>
+        <input type="radio" name="ctl" id="pYield"><label for="pYield">No signal (side road yields)</label></div>
+      <div id="pTiming">
+        <div class="row"><label for="pCycle">Cycle</label><input id="pCycle" type="range" min="40" max="150" step="5"><output id="pCycleO"></output></div>
+        <div class="row"><label for="pSplit">Main road</label><input id="pSplit" type="range" min="25" max="80" step="5"><output id="pSplitO"></output></div>
+        <div class="row"><label for="pOff">Offset</label><input id="pOff" type="range" min="0" max="150" step="1"><output id="pOffO"></output></div>
+        <p class="note" id="pEst"></p>
+      </div>
+    </fieldset>
+    <fieldset><legend>Approaches (uncheck = closed)</legend><div id="pApp"></div></fieldset>
+    <div id="abBox" hidden>
+      <fieldset><legend>Test result (same traffic, same drivers)</legend>
+        <div class="prog" id="abProg"><div id="abBar"></div></div>
+        <table id="abTable"></table>
+        <p class="note" id="abVerdict"></p>
+      </fieldset>
+    </div>
+    <div class="btns"><button id="pTest">Test fix</button><button id="pApply">Apply</button><button id="pCancel">Cancel</button></div>
+  </div>
+</div>
+
+<div class="window" id="busy" hidden style="width: 260px">
+  <div class="title-bar"><div class="title-bar-text">Please wait...</div></div>
+  <div class="window-body"><p id="busyMsg">Loading roads from OpenStreetMap...</p></div>
+</div>
+
+<script src="net.js"></script>
+<script src="osm.js"></script>
+<script src="data/fairfax.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t).replace(/[&<>"']/g, (ch) => '&#' + ch.charCodeAt(0) + ';');   // OSM names are user data
+const AERIAL = 'https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VBMP_Imagery/MostRecentImagery_WGS/MapServer/tile/{z}/{y}/{x}';
+const CAUSE_COLORS = { none: '#3cb44b', 'red light': '#e6194b', 'junction wait': '#f58231', 'car-following': '#ffe119', other: '#911eb4' };
+
+let A = null, S = null, running = true, simSpeed = 5;   // A = loaded area {name, base, net, osm, buildings}
+
+// ---------- map ----------
+const map = new maplibregl.Map({
+  container: 'map',
+  style: {
+    version: 8,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    sources: {
+      // worldwide fallback underneath; the state orthophoto (sharper, newer) paints over it where it exists
+      world: { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+        tileSize: 256, maxzoom: 19, attribution: 'World imagery: Esri, Maxar, Earthstar Geographics' },
+      aerial: { type: 'raster', tiles: [AERIAL], tileSize: 256, maxzoom: 19,
+        attribution: 'Imagery: <a href="https://vgin.vdem.virginia.gov">VGIN VBMP</a>' },
+      dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+        encoding: 'terrarium', tileSize: 256, maxzoom: 15, attribution: 'Terrain: Mapzen/AWS Terrain Tiles' },
+    },
+    layers: [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#6f7f6a' } },
+      { id: 'world', type: 'raster', source: 'world', paint: { 'raster-saturation': -0.25, 'raster-brightness-max': 0.85 } },
+      { id: 'aerial', type: 'raster', source: 'aerial', paint: { 'raster-saturation': -0.25, 'raster-brightness-max': 0.85 } },
+    ],
+  },
+  center: [-77.3065, 38.846], zoom: 16.4, pitch: 58, bearing: -25, maxPitch: 80,
+  attributionControl: { compact: false, customAttribution: 'Roads &amp; buildings &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+
+const FC = (features) => ({ type: 'FeatureCollection', features });
+
+map.on('load', () => {
+  map.addSource('roads', { type: 'geojson', data: FC([]) });
+  map.addSource('bld', { type: 'geojson', data: FC([]) });
+  map.addSource('cars', { type: 'geojson', data: FC([]) });
+  map.addSource('sig', { type: 'geojson', data: FC([]) });
+  map.addLayer({ id: 'roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': ['coalesce', ['feature-state', 'col'], '#c8c8c8'], 'line-opacity': 0.55,
+      'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, ['*', 0.6, ['get', 'w']], 19, ['*', 9, ['get', 'w']]] } });
+  map.addLayer({ id: 'sig', type: 'circle', source: 'sig',
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2, 19, 7], 'circle-color': ['get', 'c'],
+      'circle-stroke-color': '#000', 'circle-stroke-width': 1, 'circle-pitch-alignment': 'map' } });
+  map.addLayer({ id: 'cars', type: 'fill-extrusion', source: 'cars',
+    paint: { 'fill-extrusion-color': ['get', 'c'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.95 } });
+  map.addLayer({ id: 'bld', type: 'fill-extrusion', source: 'bld',
+    paint: { 'fill-extrusion-color': '#d8d0c0', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.8 } });
+  map.addSource('closed', { type: 'geojson', data: FC([]) });
+  map.addLayer({ id: 'closed', type: 'line', source: 'closed', paint: { 'line-color': '#ff2020', 'line-width': 4, 'line-dasharray': [1, 1] } });
+  map.addSource('jn', { type: 'geojson', data: FC([]) });
+  map.addLayer({ id: 'jn', type: 'circle', source: 'jn', layout: { visibility: 'none' },
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 19, 12], 'circle-color': ['case', ['get', 'sig'], '#ffff80', '#ffffff'],
+      'circle-opacity': 0.85, 'circle-stroke-color': ['case', ['get', 'edited'], '#ff0000', '#000080'], 'circle-stroke-width': 2, 'circle-pitch-alignment': 'map' } });
+  map.on('click', 'jn', (e) => openProps(String(e.features[0].properties.id)));
+  map.on('mouseenter', 'jn', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'jn', () => { map.getCanvas().style.cursor = ''; });
+  loadArea(T98_SAMPLE);
+  requestAnimationFrame(frame);
+});
+
+// ---------- area ----------
+function loadArea(d) {
+  const base = osmToBase(d.osm, d.bbox);
+  const net = buildNet(base);
+  A = { name: d.name, base, net, net0: net, edits: [], proj: base.proj };
+  closeProps();
+  // static road lines (one per OSM direction pair, drawn once; color comes from feature-state)
+  const feats = [], seen = new Set();
+  A.edgeFeat = {};
+  let fid = 0;
+  for (const e of net.list) {
+    const key = e.id.slice(0, -1);
+    if (!seen.has(key)) {
+      seen.add(key);
+      feats.push({ type: 'Feature', id: fid, properties: { w: e.rank >= 4 ? 1.6 : e.rank >= 2 ? 1.2 : 0.9 },
+        geometry: { type: 'LineString', coordinates: e.pts.map(([x, y]) => osmLonLat(A.proj, x, y)) } });
+      A.edgeFeat[key] = fid++;
+    }
+  }
+  map.getSource('roads').setData(FC(feats));
+  map.getSource('bld').setData(FC((d.buildings || []).map((b) => ({ type: 'Feature', properties: { h: b.h },
+    geometry: { type: 'Polygon', coordinates: [b.r] } }))));
+  // junction labels for the Diagnose window
+  A.jname = {};
+  for (const j of net.junctions) {
+    const names = [...new Set([...net.ins[j], ...net.outs[j]].map((e) => net.edges[e].name))].filter((n) => !OSM_CLASS[n]);
+    A.jname[j] = names.slice(0, 2).join(' & ') || 'unnamed junction';
+  }
+  $('title').textContent = 'Traffic98 - ' + d.name;
+  drawEdits();
+  reset();
+}
+
+// ---------- road edits (design 11k: base map + list of edits, rebuilt on change) ----------
+let editMode = false, sel = null, abRun = null;
+function rebuild() {
+  A.net = buildNet(A.base, A.edits);
+  drawEdits();
+  reset();
+}
+function editedNodes() {
+  const s = new Set();
+  for (const ed of A.edits) {
+    if (ed.op === 'signal') s.add(ed.node);
+    if (ed.op === 'close') { const e = A.net0.edges[ed.edge]; s.add(e.to); }
+  }
+  return s;
+}
+function drawEdits() {
+  const ed = editedNodes();
+  map.getSource('jn').setData(FC([...A.net.junctions].map((j) => ({ type: 'Feature',
+    properties: { id: j, sig: !!A.net.signals[j], edited: ed.has(j) },
+    geometry: { type: 'Point', coordinates: osmLonLat(A.proj, A.net.nodes[j].x, A.net.nodes[j].y) } }))));
+  map.getSource('closed').setData(FC(A.edits.filter((x) => x.op === 'close').map((x) => {
+    const e = A.net0.edges[x.edge], p = e.pts, n = p.length, mid = Math.max(0, e.len - 30);
+    // mark the last 30 m before the junction, on the closed direction's side
+    const pts = []; for (let s = mid; s <= e.len; s += 3) { const q = edgePoint(e, s); pts.push(osmLonLat(A.proj, q.x + Math.sin(q.th) * 1.7, q.y - Math.cos(q.th) * 1.7)); }
+    return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts } };
+  })));
+  const n = A.edits.length;
+  $('editsTxt').textContent = n ? `${n} edit${n > 1 ? 's' : ''} applied (red rings / dashes).` : 'No edits - this is the map as OSM has it.';
+  $('undoAll').disabled = !n;
+}
+const COMPASS = ['E', 'NE', 'N', 'NW', 'W', 'SW', 'S', 'SE'];
+function fromDir(e) {   // where an inbound road comes from, as a compass point
+  const th = edgeDir(e, true);
+  return COMPASS[((Math.round(th / (Math.PI / 4)) % 8) + 8) % 8];
+}
+function openProps(j) {
+  sel = j;
+  const sg = A.net.signals[j];
+  $('props').hidden = false; $('abBox').hidden = true;
+  $('pTitle').textContent = 'Properties - ' + (A.jname[j] || j);
+  $('pSig').checked = !!sg; $('pYield').checked = !sg;
+  const ref = sg || makeSignal(A.net0.edges, A.net0.ins, j);
+  $('pSig').disabled = !ref;
+  const t = ref || { cycle: 60, split: 0.6, offset: 0 };
+  $('pCycle').value = t.cycle; $('pSplit').value = Math.round(t.split * 100); $('pOff').value = t.offset;
+  $('pEst').textContent = !sg ? '' : sg.estimated ? 'Timing is ESTIMATED from road size. Real timing (from the county) would make results firmer.' : 'Timing set by you.';
+  const closed = new Set(A.edits.filter((x) => x.op === 'close').map((x) => x.edge));
+  $('pApp').innerHTML = A.net0.ins[j].map((ie) => {
+    const e = A.net0.edges[ie];
+    return `<div class="field-row"><input type="checkbox" id="ap_${esc(ie)}" data-e="${esc(ie)}" ${closed.has(ie) ? '' : 'checked'}>` +
+      `<label for="ap_${esc(ie)}">${esc(e.name || 'unnamed')} from ${fromDir(e)}</label></div>`;
+  }).join('');
+  propsUi();
+}
+function propsUi() {
+  $('pTiming').hidden = !$('pSig').checked;
+  $('pOff').max = $('pCycle').value;
+  $('pCycleO').textContent = $('pCycle').value + ' s';
+  $('pSplitO').textContent = $('pSplit').value + '%';
+  $('pOffO').textContent = $('pOff').value + ' s';
+}
+function closeProps() { sel = null; if (abRun) abRun.stop = true; $('props').hidden = true; }
+// the edit list if this dialog were applied: drop the old edits for this junction, add the form's
+function draftEdits() {
+  const j = sel, mine = new Set(A.net0.ins[j]);
+  const keep = A.edits.filter((x) => !(x.op === 'signal' && x.node === j) && !(x.op === 'close' && mine.has(x.edge)));
+  const out = [...keep], had = A.net0.signals[j];
+  if ($('pSig').checked) {
+    const cyc = +$('pCycle').value, split = +$('pSplit').value / 100, off = +$('pOff').value;
+    if (!had || had.cycle !== cyc || Math.abs(had.split - split) > 1e-6 || had.offset !== off) out.push({ op: 'signal', node: j, cycle: cyc, split, offset: off });
+  } else if (had) out.push({ op: 'signal', node: j, off: true });
+  for (const cb of $('pApp').querySelectorAll('input')) if (!cb.checked) out.push({ op: 'close', edge: cb.dataset.e });
+  return out;
+}
+function testFix() {
+  let after;
+  const draft = draftEdits();
+  try { after = buildNet(A.base, draft); } catch (err) { $('abBox').hidden = false; $('abTable').innerHTML = ''; $('abVerdict').textContent = 'Can\'t build that: ' + err.message; return; }
+  if (abRun) abRun.stop = true;
+  const job = (abRun = { stop: false });
+  const opt = { vph: S.vph, minutes: 15, warm: 5, seeds: [1, 2, 3], node: sel };
+  const gens = [runScenario(buildNet(A.base, A.edits), opt), runScenario(after, opt)], res = [];
+  $('abBox').hidden = false; $('abTable').innerHTML = ''; $('abVerdict').textContent = `Running 2 x 3 runs of 20 min at ${opt.vph} veh/h...`;
+  $('pTest').disabled = true;
+  const tick = () => {
+    if (job.stop) { $('pTest').disabled = false; return; }
+    const t0 = performance.now();
+    while (performance.now() - t0 < 30) {
+      const g = gens[res.length], r = g.next();
+      if (r.done) { res.push(r.value); if (res.length === 2) return showAB(res, draft); }
+      else $('abBar').style.width = ((res.length + r.value) / 2) * 100 + '%';
+    }
+    setTimeout(tick, 0);
+  };
+  tick();
+}
+function showAB([a, b], draft) {
+  $('pTest').disabled = false; $('abBar').style.width = '100%';
+  const per = 60 / 15;   // per hour
+  const row = (name, x, y, f, lowGood = true) => {
+    const d = y - x, good = lowGood ? d < 0 : d > 0;
+    return `<tr><td>${name}</td><td>${f(x)}</td><td>${f(y)}</td><td style="color:${Math.abs(d) < 1e-9 ? '' : good ? '#060' : '#a00'}">${d > 0 ? '+' : ''}${f(d)}</td></tr>`;
+  };
+  $('abTable').innerHTML = '<tr><th></th><th>Now</th><th>Changed</th><th>Diff</th></tr>' +
+    row('Avg trip', a.trip, b.trip, (v) => v.toFixed(0) + ' s') +
+    row('Delay here', a.local * per, b.local * per, (v) => v.toFixed(1) + ' h/h') +
+    row('Delay, area', a.lost * per, b.lost * per, (v) => v.toFixed(1) + ' h/h') +
+    row('Trips / hour', a.trips * per, b.trips * per, (v) => v.toFixed(0), false);
+  // judge on total delay in the area, not trip time: cars stuck in a jam never finish a trip, so trip time
+  // looks better exactly when things get worse. Difference must beat the seed-to-seed spread.
+  const d = (b.lost - a.lost) * per, noise = Math.max(0.3, ((a.noise.lost + b.noise.lost) / 2) * per), pct = (d / Math.max(0.01, a.lost * per)) * 100;
+  let v = Math.abs(d) < noise ? `No clear difference: ${d > 0 ? '+' : ''}${d.toFixed(1)} h/h of delay is inside the run-to-run noise (±${noise.toFixed(1)}).`
+    : d < 0 ? `Better: ${(-d).toFixed(1)} fewer vehicle-hours lost per hour (${pct.toFixed(0)}%).`
+    : `Worse: ${d.toFixed(1)} more vehicle-hours lost per hour (+${pct.toFixed(0)}%).`;
+  if (a.bad || b.bad) v += ` Engine flagged ${a.bad + b.bad} conflicts - treat with care.`;
+  if (Object.values(A.net.signals).some((s) => s.estimated)) v += ' Other signals use estimated timing.';
+  $('abVerdict').textContent = 'h/h = vehicle-hours lost per hour. ' + v;
+}
+
+function reset() {
+  S = createNetSim(A.net, { seed: 1 });
+  S.vph = +$('vph').value;
+  lastDiag = -99;
+}
+
+// ---------- drawing ----------
+const MS2KMH = 3.6;
+function speedColor(v) {   // km/h
+  return v < 8 ? '#d01010' : v < 20 ? '#f07010' : v < 35 ? '#f0d020' : '#20b040';
+}
+function carColor(c) {
+  if ($('colorBy').value === 'speed') return speedColor(c.v * MS2KMH);
+  if (c.v * MS2KMH > 35 || c.root === 'none') return CAUSE_COLORS.none;
+  return CAUSE_COLORS[c.root] || CAUSE_COLORS.other;
+}
+function drawCars() {
+  const net = S.net, feats = [];
+  for (const c of S.cars) {
+    const eid = c.route[c.ri], e = net.edges[eid];
+    const mid = Math.max(0, c.s - c.len / 2);
+    const p = edgePoint(e, mid);
+    const two = net.edges[eid.slice(0, -1) + (eid.endsWith('f') ? 'r' : 'f')];
+    const off = two ? 1.7 : 0, ux = Math.cos(p.th), uy = Math.sin(p.th);
+    const cx = p.x + uy * off, cy = p.y - ux * off, hl = c.len / 2, hw = 0.95;
+    const ring = [[hl, hw], [-hl, hw], [-hl, -hw], [hl, -hw], [hl, hw]].map(([a, b]) =>
+      osmLonLat(A.proj, cx + ux * a - uy * b, cy + uy * a + ux * b));
+    feats.push({ type: 'Feature', properties: { c: carColor(c), h: 1.5, id: c.id }, geometry: { type: 'Polygon', coordinates: [ring] } });
+  }
+  map.getSource('cars').setData(FC(feats));
+  // signal heads: one dot per approach, at the stop line
+  const sf = [];
+  for (const j in net.signals) for (const ie of net.ins[j]) {
+    const st = signalState(S, j, ie);
+    if (!st) continue;
+    const e = net.edges[ie], p = edgePoint(e, Math.max(0, e.len - (net.nodes[j].box || S.p.box) / 2 - 1));
+    const two = net.edges[ie.slice(0, -1) + (ie.endsWith('f') ? 'r' : 'f')], off = two ? 1.7 : 0;
+    sf.push({ type: 'Feature', properties: { c: st === 'G' ? '#00e000' : st === 'Y' ? '#ffd000' : '#ff2020' },
+      geometry: { type: 'Point', coordinates: osmLonLat(A.proj, p.x + Math.sin(p.th) * off, p.y - Math.cos(p.th) * off) } });
+  }
+  map.getSource('sig').setData(FC(sf));
+}
+
+let roadAcc = {};
+function drawRoads() {   // average speed on each street over the last stretch, as a color
+  const on = $('vRoad').checked;
+  for (const key in A.edgeFeat) {
+    const r = roadAcc[key];
+    const col = on && r && r.n ? speedColor((r.v / r.n) * MS2KMH) : '#c8c8c8';
+    map.setFeatureState({ source: 'roads', id: A.edgeFeat[key] }, { col });
+  }
+  roadAcc = {};
+}
+function sampleRoads() {
+  for (const c of S.cars) {
+    const key = c.route[c.ri].slice(0, -1);
+    const r = (roadAcc[key] ||= { v: 0, n: 0 });
+    r.v += c.v; r.n++;
+  }
+}
+
+let lastDiag = -99;
+function drawDiag() {
+  const rows = topBlame(S, 8), tb = $('diagRows');
+  tb.innerHTML = '';
+  for (const b of rows) {
+    const [why, at] = b.why.split(' @ ');
+    const where = A.jname[at] || (A.net.edges[at] ? A.net.edges[at].name : at);
+    const tr = document.createElement('tr');
+    tr.className = 'hit';
+    tr.innerHTML = `<td>${(b.share * 100).toFixed(0)}%</td><td><span class="bar" style="width:${Math.round(b.share * 60)}px"></span></td>` +
+      `<td><span class="sw" style="background:${CAUSE_COLORS[why] || CAUSE_COLORS.other}"></span>${esc(why)}</td><td>${esc(where)}</td>`;
+    tr.onclick = () => {
+      const n = A.net.nodes[at] || (A.net.edges[at] && edgePoint(A.net.edges[at], A.net.edges[at].len / 2));
+      if (n) map.flyTo({ center: osmLonLat(A.proj, n.x, n.y), zoom: 18, pitch: 60, duration: 1500 });
+      if (A.net.junctions.has(at)) openProps(at);   // diagnose -> fix: the cause's junction, ready to edit
+    };
+    tb.appendChild(tr);
+  }
+  $('diagFoot').textContent = `${(S.lost / 3600).toFixed(1)} vehicle-hours lost so far. Click a row to fly there.`;
+}
+
+function drawStatus() {
+  const st = netStats(S), t = Math.floor(S.t);
+  $('sCars').textContent = `${st.n} cars`;
+  $('sTime').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  $('sMean').textContent = `${(st.mean * MS2KMH).toFixed(0)} km/h avg`;
+  const bad = S.collisions + S.boxConflicts;
+  $('sOk').textContent = bad ? `${S.collisions} hits / ${S.boxConflicts} conflicts` : `${S.done} trips done`;
+  $('sOk').style.color = bad ? '#c00' : '';
+}
+
+function drawLegend() {
+  const items = $('colorBy').value === 'speed'
+    ? [['#d01010', '<8'], ['#f07010', '<20'], ['#f0d020', '<35'], ['#20b040', '35+ km/h']]
+    : Object.entries(CAUSE_COLORS).map(([k, c]) => [c, k === 'none' ? 'moving' : k]);
+  $('legend').innerHTML = items.map(([c, t]) => `<span><span class="sw" style="background:${c}"></span>${t}</span>`).join('');
+}
+
+// ---------- loop ----------
+let lastT = 0, roadT = 0;
+function frame(now) {
+  const dtw = Math.min(0.1, (now - lastT) / 1000 || 0);
+  lastT = now;
+  if (A && S) {
+    if (running) {
+      const n = Math.round((dtw * simSpeed) / S.p.dt + (S.carry || 0));
+      S.carry = (dtw * simSpeed) / S.p.dt + (S.carry || 0) - n;
+      for (let i = 0; i < n; i++) { spawnTick(S, S.vph); stepNet(S); if (i % 5 === 0) sampleRoads(); }
+    }
+    drawCars();
+    if (now - roadT > 1000) { roadT = now; drawRoads(); drawStatus(); if (S.t - lastDiag > 5) { lastDiag = S.t; drawDiag(); } }
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- controls ----------
+$('run').onclick = () => { running = !running; $('run').textContent = running ? 'Pause' : 'Run'; };
+$('speed').onchange = () => { simSpeed = +$('speed').value; };
+$('reset').onclick = () => reset();
+const vphOut = () => { $('vphO').textContent = $('vph').value + ' veh/h'; if (S) S.vph = +$('vph').value; };
+$('vph').oninput = vphOut; vphOut();
+$('colorBy').onchange = drawLegend; drawLegend();
+$('vAerial').onchange = () => { for (const l of ['world', 'aerial']) map.setLayoutProperty(l, 'visibility', $('vAerial').checked ? 'visible' : 'none'); };
+$('vBld').onchange = () => map.setLayoutProperty('bld', 'visibility', $('vBld').checked ? 'visible' : 'none');
+$('vTer').onchange = () => map.setTerrain($('vTer').checked ? { source: 'dem', exaggeration: 1.0 } : null);
+$('minCtl').onclick = () => { $('ctlBody').hidden = !$('ctlBody').hidden; };
+$('minDiag').onclick = () => { $('diagBody').hidden = !$('diagBody').hidden; };
+$('editBtn').onclick = () => {
+  editMode = !editMode;
+  $('editBtn').classList.toggle('on', editMode);
+  map.setLayoutProperty('jn', 'visibility', editMode ? 'visible' : 'none');
+};
+for (const id of ['pSig', 'pYield', 'pCycle', 'pSplit', 'pOff']) $(id).oninput = propsUi;
+$('pX').onclick = $('pCancel').onclick = closeProps;
+$('pTest').onclick = testFix;
+$('pApply').onclick = () => {
+  let d;
+  try { d = draftEdits(); buildNet(A.base, d); } catch (err) { $('abBox').hidden = false; $('abVerdict').textContent = 'Can\'t apply: ' + err.message; return; }
+  A.edits = d; closeProps(); rebuild();
+};
+$('undoAll').onclick = () => { A.edits = []; closeProps(); rebuild(); };
+
+// "Simulate this view": fetch the roads + buildings inside the current view from OSM (works anywhere OSM does)
+$('here').onclick = async () => {
+  const b = map.getBounds(), c = map.getCenter();
+  // keep it to a neighbourhood: clamp the box to ~1.2 x 0.9 km around the center
+  const dLat = Math.min((b.getNorth() - b.getSouth()) / 2, 0.004), dLon = Math.min((b.getEast() - b.getWest()) / 2, 0.007);
+  const bbox = [c.lat - dLat, c.lng - dLon, c.lat + dLat, c.lng + dLon].map((v) => +v.toFixed(5));
+  $('busy').hidden = false; $('busyMsg').textContent = 'Loading roads from OpenStreetMap...';
+  try {
+    const q = osmQuery(bbox).replace('out body;', 'out body;way["building"](' + bbox.join(',') + ');out geom;');
+    const osm = await overpass(q);
+    const roads = { elements: osm.elements.filter((e) => e.type === 'node' || (e.tags && e.tags.highway)) };
+    const buildings = osm.elements.filter((e) => e.type === 'way' && e.tags && e.tags.building && e.geometry).map((w) => ({
+      h: +(w.tags.height || '').split(' ')[0] || (+w.tags['building:levels'] || 0) * 3.2 || (w.tags.building === 'house' ? 7 : 8),
+      r: w.geometry.map((p) => [p.lon, p.lat]) }));
+    const nRoads = roads.elements.filter((e) => e.type === 'way').length;
+    if (nRoads < 3) throw new Error('No drivable roads in this view.');
+    loadArea({ name: `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`, bbox, osm: roads, buildings });
+  } catch (err) {
+    console.error(err); window.lastLoadError = String(err && err.stack || err);
+    $('busyMsg').textContent = 'Could not load this view: ' + err.message;   // Win98-style error stays in the box
+    setTimeout(() => { $('busy').hidden = true; }, 6000);
+    return;
+  }
+  $('busy').hidden = true;
+};
+async function overpass(q) {
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const r = await fetch(hosts[i % hosts.length] + '?data=' + encodeURIComponent(q));
+      if (r.ok) { const j = await r.json(); if (j.elements) return j; }
+      last = new Error('OpenStreetMap server busy (' + r.status + ')');
+    } catch (e) { last = e; }
+    $('busyMsg').textContent = 'Server busy, retrying...';
+    await new Promise((res) => setTimeout(res, 2000 * (i + 1)));
+  }
+  throw last;
+}
+
+// draggable Win98 windows
+for (const w of document.querySelectorAll('.window.float')) {
+  const bar = w.querySelector('.title-bar');
+  bar.addEventListener('mousedown', (ev) => {
+    if (ev.target.tagName === 'BUTTON') return;
+    const r = w.getBoundingClientRect(), ox = ev.clientX - r.left, oy = ev.clientY - r.top;
+    w.style.right = 'auto';
+    const mv = (e) => { w.style.left = e.clientX - ox + 'px'; w.style.top = e.clientY - oy + 'px'; };
+    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  });
+}
+</script>
+</body>
+</html>
