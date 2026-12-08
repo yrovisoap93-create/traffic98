@@ -61,6 +61,7 @@
       <div class="sep"></div>
       <button id="here" title="Load the roads inside the current view from OpenStreetMap">Simulate this view</button>
       <button id="editBtn" title="Click a junction to change its signal or close an approach">Edit roads</button>
+      <button id="liveBtn" title="Real incidents, closures, speeds and cameras (Maryland feeds; needs node serve.js)">Live data</button>
     </div>
     <div class="row"><label for="vph">Traffic</label><input id="vph" type="range" min="200" max="4000" step="100" value="1500"><output id="vphO"></output></div>
     <fieldset>
@@ -126,11 +127,38 @@
   </div>
 </div>
 
+<div class="window float" id="live" hidden style="left: 360px; top: 330px; width: 330px">
+  <div class="title-bar">
+    <div class="title-bar-text">Live Data</div>
+    <div class="title-bar-controls"><button aria-label="Close" id="lX"></button></div>
+  </div>
+  <div class="window-body" style="margin: 2px 3px 3px">
+    <p class="note" id="lStat">Not loaded.</p>
+    <div class="sunken-panel" style="height: 150px; overflow: auto; background: #fff">
+      <table id="lList" style="width: 100%"></table>
+    </div>
+    <p class="note" id="lSrc"></p>
+    <div class="btns"><button id="lApply" disabled>Apply closures</button><button id="lRefresh">Refresh</button></div>
+  </div>
+</div>
+
+<div class="window float" id="cam" hidden style="left: 700px; top: 330px; width: 372px">
+  <div class="title-bar">
+    <div class="title-bar-text" id="camT">Camera</div>
+    <div class="title-bar-controls"><button aria-label="Close" id="cX"></button></div>
+  </div>
+  <div class="window-body" style="margin: 2px 3px 3px">
+    <video id="camV" muted autoplay playsinline style="width: 100%; background: #000; display: block; aspect-ratio: 4/3"></video>
+    <p class="note" id="camS">Live view only - nothing is recorded.</p>
+  </div>
+</div>
+
 <div class="window" id="busy" hidden style="width: 260px">
   <div class="title-bar"><div class="title-bar-text">Please wait...</div></div>
   <div class="window-body"><p id="busyMsg">Loading roads from OpenStreetMap...</p></div>
 </div>
 
+<script src="https://unpkg.com/hls.js@1.5.13/dist/hls.min.js"></script>
 <script src="net.js"></script>
 <script src="osm.js"></script>
 <script src="data/fairfax.js"></script>
@@ -189,6 +217,14 @@ map.on('load', () => {
     paint: { 'fill-extrusion-color': '#d8d0c0', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.8 } });
   map.addSource('closed', { type: 'geojson', data: FC([]) });
   map.addLayer({ id: 'closed', type: 'line', source: 'closed', paint: { 'line-color': '#ff2020', 'line-width': 4, 'line-dasharray': [1, 1] } });
+  map.addSource('livePts', { type: 'geojson', data: FC([]) });
+  map.addLayer({ id: 'livePts', type: 'circle', source: 'livePts',
+    paint: { 'circle-radius': ['case', ['==', ['get', 't'], 'cam'], 7, 6], 'circle-pitch-alignment': 'map',
+      'circle-color': ['match', ['get', 't'], 'cam', '#00a0ff', 'speed', '#40c040', 'close', '#ff0000', '#ff9900'],
+      'circle-stroke-color': '#000', 'circle-stroke-width': 1.5 } });
+  map.on('click', 'livePts', (e) => { const p = e.features[0].properties; if (p.t === 'cam') openCam(+p.i); });
+  map.on('mouseenter', 'livePts', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'livePts', () => { map.getCanvas().style.cursor = ''; });
   map.addSource('jn', { type: 'geojson', data: FC([]) });
   map.addLayer({ id: 'jn', type: 'circle', source: 'jn', layout: { visibility: 'none' },
     paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 19, 12], 'circle-color': ['case', ['get', 'sig'], '#ffff80', '#ffffff'],
@@ -232,6 +268,98 @@ function loadArea(d) {
   drawEdits();
   reset();
 }
+
+// ---------- live data (Maryland CHART / MDOT WZDx via serve.js; view only, nothing stored) ----------
+let L = null, hls = null;
+function fitOnScreen(el) { // pull a just-opened window back inside the viewport
+  const r = el.getBoundingClientRect();
+  if (r.bottom > innerHeight - 24) el.style.top = Math.max(0, innerHeight - r.height - 24) + 'px';
+  if (r.right > innerWidth - 4) el.style.left = Math.max(0, innerWidth - r.width - 4) + 'px';
+}
+const DIRS = { north: Math.PI / 2, south: -Math.PI / 2, east: 0, west: Math.PI, inner: null, outer: null };
+function toXYp(lon, lat) { return { x: (lon - A.proj.lon0) * A.proj.kx, y: (lat - A.proj.lat0) * A.proj.ky }; }
+// nearest directed road(s) within 30 m. Both directions of a two-way street are equally near, so use the
+// event's direction word if it has one; otherwise return both (a closure then closes both - flagged in the list)
+function snapLive(r) {
+  const p = toXYp(r.lon, r.lat); let best = 31, hits = [];
+  for (const e of A.net0.list) {
+    for (let i = 0; i + 1 < e.pts.length; i++) {
+      const [ax, ay] = e.pts[i], [bx, by] = e.pts[i + 1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p.x - ax) * dx + (p.y - ay) * dy) / L2)), d = Math.hypot(p.x - ax - t * dx, p.y - ay - t * dy);
+      if (d < best - 0.5) { best = d; hits = [{ e, th: Math.atan2(dy, dx) }]; } else if (d < best + 0.5) hits.push({ e, th: Math.atan2(dy, dx) });
+    }
+  }
+  hits = hits.filter((h, i) => hits.findIndex((g) => g.e.id === h.e.id) === i);
+  const word = String(r.details?.direction || r.direction || r.description || '').toLowerCase();
+  const k = Object.keys(DIRS).find((d) => DIRS[d] !== null && word.includes(d + 'bound'));
+  if (k && hits.length > 1) {
+    const diff = (h) => Math.abs(((h.th - DIRS[k] + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+    hits.sort((a, b) => diff(a) - diff(b)); hits = [hits[0]];
+  }
+  return { edges: hits.map((h) => h.e.id), dist: best, dirKnown: !!k };
+}
+const isFull = (r) => r.allLanes === true || r.vehicleImpact === 'all-lanes-closed' || (Array.isArray(r.lanes) && r.lanes.length > 0 &&
+  r.lanes.filter((l) => !/shoulder/i.test(l.laneType || '')).every((l) => String(l.laneStatus).toLowerCase() === 'closed'));
+async function loadLive() {
+  $('live').hidden = false; fitOnScreen($('live')); $('lApply').disabled = true;
+  if (location.protocol === 'file:') { $('lStat').textContent = 'Live data needs the local server: run "node serve.js" in the sandbox folder, then open http://localhost:8098/map.html'; return; }
+  $('lStat').textContent = 'Fetching...';
+  let o;
+  try { const r = await fetch('live?bbox=' + A.base.bbox.join(',')); if (!r.ok) throw new Error('HTTP ' + r.status); o = await r.json(); }
+  catch (err) { $('lStat').textContent = 'Could not reach serve.js: ' + err.message; return; }
+  // WZDx and CHART often report the same work zone: keep one per place + kind of impact
+  const seen = new Set();
+  const ev = o.events.filter((r) => { const k = `${r.lat.toFixed(4)},${r.lon.toFixed(4)},${r.vehicleImpact || r.kind}`; return !seen.has(k) && seen.add(k); })
+    .map((r) => ({ ...r, m: snapLive(r), full: isFull(r) }));
+  L = { ...o, ev };
+  const rows = [], pts = [];
+  ev.forEach((r) => {
+    const what = r.full ? 'CLOSED' : r.vehicleImpact === 'all-lanes-open' ? 'work (lanes open)' : r.vehicleImpact === 'some-lanes-closed' || r.kind === 'closed-lane' ? 'lane(s) closed' : r.kind;
+    const road = (r.details?.road_names || [r.roadName || r.route || '']).filter(Boolean).join(' / ');
+    rows.push(`<tr><td><b style="color:${r.full ? '#c00' : '#b60'}">${esc(what)}</b></td><td>${esc(road || r.description || '')}</td>` +
+      `<td>${r.m.edges.length ? (r.full && !r.m.dirKnown && r.m.edges.length > 1 ? 'on map (both dirs)' : 'on map') : 'off model roads'}</td></tr>`);
+    pts.push({ t: r.full ? 'close' : 'event', lon: r.lon, lat: r.lat });
+  });
+  o.speeds.forEach((r) => {
+    const z = (r.zones || []).map((z) => `${z.direction || ''} ${z.speed} mph`).join(', ');
+    rows.push(`<tr><td><b style="color:#060">speed</b></td><td>${esc(r.name)}</td><td>${esc(z || 'no reading')}</td></tr>`);
+    pts.push({ t: 'speed', lon: r.lon, lat: r.lat });
+  });
+  o.cameras.forEach((c, i) => {
+    rows.push(`<tr style="cursor:pointer" data-cam="${i}"><td><b style="color:#06c">camera</b></td><td>${esc(c.name)}</td><td>${c.km} km</td></tr>`);
+    pts.push({ t: 'cam', i, lon: c.lon, lat: c.lat });
+  });
+  $('lList').innerHTML = rows.join('') || '<tr><td>Nothing reported here right now.</td></tr>';
+  for (const tr of $('lList').querySelectorAll('[data-cam]')) tr.onclick = () => openCam(+tr.dataset.cam);
+  map.getSource('livePts').setData(FC(pts.map((p) => ({ type: 'Feature', properties: { t: p.t, i: p.i ?? -1 }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }))));
+  const nClose = ev.filter((r) => r.full && r.m.edges.length).length;
+  $('lStat').textContent = `${ev.length} events, ${o.speeds.length} speed sensors, ${o.cameras.length} cameras nearby. ${nClose} full closure(s) on model roads.` +
+    (o.errors.length ? ' Feed errors: ' + o.errors.join('; ') : '');
+  $('lSrc').textContent = `Source: ${o.source}. Fetched ${new Date(o.fetched).toLocaleTimeString()}. Maryland only - Virginia/DC feeds need a signup (see local-work/sources.md).`;
+  $('lApply').disabled = !nClose;
+}
+function openCam(i) {
+  const c = L && L.cameras[i]; if (!c) return;
+  $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera - ' + c.name;
+  $('camS').textContent = 'Connecting... (live view only - nothing is recorded)';
+  if (hls) { hls.destroy(); hls = null; }
+  const v = $('camV'), credit = `MDOT SHA CHART camera, ${c.km} km away. Live view only - nothing is recorded.`;
+  v.onplaying = () => { $('camS').textContent = credit; };
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({ maxBufferLength: 10 });
+    let tries = 0;
+    hls.on(Hls.Events.ERROR, (_, d) => {
+      if (!d.fatal) return;
+      // the feed can say "OK" while the video itself is broken: try to recover once, then say so
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && tries++ < 1) return hls.recoverMediaError();
+      $('camS').textContent = `This camera's stream is broken right now (${d.details}). Try another one in the list.`;
+      hls.destroy(); hls = null;
+    });
+    hls.loadSource(c.streamUrl); hls.attachMedia(v);
+  } else v.src = c.streamUrl;
+  map.flyTo({ center: [c.lon, c.lat], zoom: Math.max(map.getZoom(), 15), duration: 1200 });
+}
+function closeCam() { if (hls) { hls.destroy(); hls = null; } $('camV').removeAttribute('src'); $('camV').load(); $('cam').hidden = true; }
 
 // ---------- road edits (design 11k: base map + list of edits, rebuilt on change) ----------
 let editMode = false, sel = null, abRun = null;
@@ -492,6 +620,17 @@ $('pApply').onclick = () => {
   let d;
   try { d = draftEdits(); buildNet(A.base, d); } catch (err) { $('abBox').hidden = false; $('abVerdict').textContent = 'Can\'t apply: ' + err.message; return; }
   A.edits = d; closeProps(); rebuild();
+};
+$('liveBtn').onclick = loadLive;
+$('lRefresh').onclick = loadLive;
+$('lX').onclick = () => { $('live').hidden = true; map.getSource('livePts').setData(FC([])); };
+$('cX').onclick = closeCam;
+$('lApply').onclick = () => {
+  const have = new Set(A.edits.filter((x) => x.op === 'close').map((x) => x.edge));
+  for (const r of L.ev) if (r.full) for (const id of r.m.edges) if (!have.has(id)) { A.edits.push({ op: 'close', edge: id, live: true }); have.add(id); }
+  rebuild();
+  $('lStat').textContent += ' Applied as edits (Undo all removes them).';
+  $('lApply').disabled = true;
 };
 $('undoAll').onclick = () => { A.edits = []; closeProps(); rebuild(); };
 
