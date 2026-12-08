@@ -250,5 +250,5 @@ function pinFit(p0, pins, W, H) {
 if (typeof module !== 'undefined') {
   const T = require('./twin.js');
   Object.assign(globalThis, { applyH: T.applyH, twInv: T.twInv });
-  module.exports = { pinFit, camHi, camProj, carBox, laneField, linkTracks, autoCalibrate, acCost, AC };
+  module.exports = { nelderMead, pinFit, camHi, camProj, carBox, laneField, linkTracks, autoCalibrate, acCost, AC };
 }

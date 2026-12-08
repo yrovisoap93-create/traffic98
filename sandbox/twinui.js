@@ -7,6 +7,11 @@
 // 3. Start twin: a car detector runs on the live picture in this browser (COCO-SSD, TensorFlow.js, nothing
 //    leaves the machine, no frame is stored). Detected cars are tracked, become sim cars inside the view, and
 //    carry on as normal sim cars with the same speed and direction when they leave it.
+// 4. PTZ watch: about once a second a small edge thumbnail of the picture is compared with the one saved with the
+//    calibration. If the camera pans/tilts/zooms, the twin and the ground picture pause; once the picture is steady
+//    it is checked against every view saved for this camera (PTZ cameras cycle through a few presets) and, if none
+//    match, re-aimed from the road paint and curbs in the state aerial photo (linecal.js, Web Worker), position kept.
+//    Each camera keeps its views with their last good calibration in localStorage.
 // Uses the page's globals: map, A, S, L (live data), $, esc, toXYp, osmLonLat, FC, simSpeed.
 
 // fixed markup constants below (no data in them), so insertAdjacentHTML is safe here
@@ -18,6 +23,7 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
     <button id="twGo" disabled title="Track the cars in the video and put them in the simulation">Start twin</button>
   </div>
   <p class="note" id="twAutoMsg" hidden></p>
+  <div class="btns" id="twPtzBox" hidden><button id="twUndoAim" title="Go back to the calibration this camera had before the automatic re-aim">Back to last good</button></div>
   <div id="twAlignBox" hidden>
     <p class="note">Drag a dot until its lines sit on the road paint in the video (lane lines, curbs, stop bars). Green = pinned; right-click a green dot to free it.</p>
     <div class="btns"><button id="twPinClr">Reset dots</button><button id="twAlignDone">Done</button></div>
@@ -33,7 +39,8 @@ $('camV').parentElement.style.position = 'relative';
 
 let TW = null;            // running twin (twin.js state)
 const tw = { cam: null, pairs: [], pend: null, fit: null, view: null, calib: false, gl: null, model: null, dets: [], busy: false,
-  camP: null, autoP: null, pins: [], align: false, lines: [], dots: [], drag: null, run: 0 };
+  camP: null, autoP: null, pins: [], align: false, lines: [], dots: [], drag: null, run: 0,
+  views: [], vi: -1, ptz: { ref: null, base: 0, moving: 0, last: null, busy: false, held: null }, ground: {} };
 
 // ---------- picture <-> video pixels ----------
 function vidRect() {   // where the picture is drawn inside the <video> box (object-fit: contain)
@@ -192,24 +199,41 @@ function cancelAuto() { tw.run++; tw.autoBusy = false; if (tw.worker) { tw.worke
 
 // camera parameters -> the picture/ground mapping everything else uses (same shape as a fitted homography)
 function setCamModel(p, W, H, save = true) {
-  tw.camP = p;
+  tw.camP = p; tw.ptz.gaveUp = false;
   const Hi = camHi(p, W, H), Hm = twInv(Hi);
   tw.fit = { H: Hm, Hi, rms: 0, err: [0], model: true };
   tw.view = { Hi, W, H, cut: horizonCut(tw.fit, W, H) };
   if (save && tw.cam) {
     const LL = (q) => { const [lon, lat] = osmLonLat(A.proj, q.x, q.y); return { ...q, x: undefined, y: undefined, lon, lat }; };
-    localStorage.setItem('twin:' + tw.cam.name, JSON.stringify({ cam: LL(p), auto: tw.autoP ? LL(tw.autoP) : null,
-      pins: tw.pins.map((q) => ({ img: q.img, ll: osmLonLat(A.proj, q.gnd[0], q.gnd[1]) })), W, H }));
+    const cur = { cam: LL(p), auto: tw.autoP ? LL(tw.autoP) : null, pins: tw.pins.map((q) => ({ img: q.img, ll: osmLonLat(A.proj, q.gnd[0], q.gnd[1]) })), W, H };
+    // this view's entry gets the new calibration; its picture fingerprint is retaken (the old one may be from before a move)
+    if (tw.vi < 0 || !tw.views[tw.vi]) { tw.views.push({}); tw.vi = tw.views.length - 1; }
+    Object.assign(tw.views[tw.vi], cur, { thumb: null, base: 0, t: Date.now() });
+    tw.ptz.ref = null;
+    saveViews();
   }
   $('twGo').disabled = !!TW;
   $('twAlign').disabled = false;
   buildLines(); buildProj();
 }
+function saveViews() {
+  if (!tw.cam || tw.vi < 0) return;
+  const v = tw.views[tw.vi];   // top level = the view in use now (what older saves had), plus every known view
+  localStorage.setItem('twin:' + tw.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: tw.vi,
+    views: tw.views.slice(-8).map((q) => ({ cam: q.cam, auto: q.auto, pins: q.pins, W: q.W, H: q.H, thumb: q.thumb, base: q.base, t: q.t })) }));
+}
 function loadCamModel(saved) {
+  tw.views = saved.views && saved.views.length ? saved.views : [{ cam: saved.cam, auto: saved.auto, pins: saved.pins, W: saved.W, H: saved.H }];
+  tw.vi = Math.min(tw.views.length - 1, saved.vi == null ? 0 : saved.vi);
+  useView(tw.vi, false);
+}
+function useView(i, save = true) {   // switch to one of this camera's saved views
+  const saved = tw.views[i]; tw.vi = i;
   const XY = (q) => { if (!q) return null; const g = toXYp(q.lon, q.lat); return { x: g.x, y: g.y, h: q.h, yaw: q.yaw, pitch: q.pitch, f: q.f, roll: q.roll || 0 }; };
   tw.autoP = XY(saved.auto);
   tw.pins = (saved.pins || []).map((q) => { const g = toXYp(q.ll[0], q.ll[1]); return { img: q.img, gnd: [g.x, g.y] }; });
-  setCamModel(XY(saved.cam), saved.W, saved.H, false);
+  setCamModel(XY(saved.cam), saved.W, saved.H, save);
+  if (!save) tw.ptz.ref = saved.thumb ? thumbUnpack(saved.thumb) : null, tw.ptz.base = saved.base || 0;
   pickDots();
 }
 
@@ -461,11 +485,167 @@ function twinStatus() {
     `Detector ${(tw.fps || 0).toFixed(1)} fps. Live view only - nothing is recorded.`;
 }
 
+// ---------- PTZ watch ----------
+const PZ = { W: 320 };   // analysis size (width; height follows the video)
+function grabFrame() {
+  const v = $('camV'); if (v.readyState < 2 || !v.videoWidth) return null;
+  const W = PZ.W, H = Math.round((PZ.W * v.videoHeight) / v.videoWidth);
+  const cv = tw.ptzCv || (tw.ptzCv = document.createElement('canvas'));
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const c = cv.getContext('2d', { willReadFrequently: true });
+  c.drawImage(v, 0, 0, W, H);
+  let rgba; try { rgba = c.getImageData(0, 0, W, H).data; } catch (err) { return null; }   // CORS-blocked video
+  return { rgba, W, H, k: W / v.videoWidth, top: bannerTop(rgba, W, H) };
+}
+const scaleCam = (p, k) => ({ ...p, f: p.f * k });
+let ptzWorker = null, ptzId = 0;
+const ptzWait = new Map();   // replies matched to calls by id (calls can overlap)
+function ptzCall(msg) {
+  return new Promise((ok) => {
+    if (!ptzWorker) {
+      ptzWorker = new Worker('linecalw.js');
+      ptzWorker.onmessage = (m) => { const f = ptzWait.get(m.data.id); if (f) { ptzWait.delete(m.data.id); f(m.data); } };
+      ptzWorker.onerror = (err) => { ptzWorker.terminate(); ptzWorker = null; for (const f of ptzWait.values()) f({ ok: false, error: err.message || 'worker failed' }); ptzWait.clear(); };
+    }
+    const id = ++ptzId; ptzWait.set(id, ok); ptzWorker.postMessage({ ...msg, id });
+  });
+}
+// road paint + curbs from the state aerial photo around the camera (z19 tiles, ~0.23 m/px), kept for this session
+async function groundFor(p) {
+  const key = tw.cam.name;
+  if (tw.ground[key]) return tw.ground[key];
+  const z = 19, n = 256 * 2 ** z, R = LC.R + 30;
+  const [lon, lat] = osmLonLat(A.proj, p.x, p.y);
+  const gx = ((lon + 180) / 360) * n, gy = ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * n;
+  const mpp = (156543.03 * Math.cos((lat * Math.PI) / 180)) / 2 ** z, rp = R / mpp;
+  const tx0 = Math.floor((gx - rp) / 256), tx1 = Math.floor((gx + rp) / 256), ty0 = Math.floor((gy - rp) / 256), ty1 = Math.floor((gy + rp) / 256);
+  const cv = document.createElement('canvas'); cv.width = (tx1 - tx0 + 1) * 256; cv.height = (ty1 - ty0 + 1) * 256;
+  const c = cv.getContext('2d', { willReadFrequently: true }), jobs = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push(new Promise((ok) => {
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => { c.drawImage(im, (tx - tx0) * 256, (ty - ty0) * 256); ok(1); }; im.onerror = () => ok(0);
+    im.src = AERIAL.replace('{z}', z).replace('{y}', ty).replace('{x}', tx);
+  }));
+  const got = (await Promise.all(jobs)).reduce((a, b) => a + b, 0);
+  if (got < jobs.length * 0.7) throw new Error('aerial photo tiles did not load');
+  // mosaic pixel -> local meters: affine from three corners (good to centimeters over 300 m)
+  const ll = (px, py) => { const X = tx0 * 256 + px, Y = ty0 * 256 + py; return [(X / n) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * Y) / n))) * 180) / Math.PI]; };
+  const P = (px, py) => { const [lo, la] = ll(px, py), g = toXYp(lo, la); return [g.x, g.y]; };
+  const o = P(0, 0), ex = P(cv.width, 0), ey = P(0, cv.height);
+  const aff = [(ex[0] - o[0]) / cv.width, (ey[0] - o[0]) / cv.height, o[0], (ex[1] - o[1]) / cv.width, (ey[1] - o[1]) / cv.height, o[1]];
+  const roads = A.net.list.filter((e) => e.pts.some(([x, y]) => Math.hypot(x - p.x, y - p.y) < R + 40)).map((e) => ({ pts: e.pts, hw: ((e.nl || 1) * AC.LANE) * (/[fr]$/.test(e.id) ? 1 : 0.5) + 1 }));
+  const res = await ptzCall({ type: 'ground', rgba: c.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height, aff, roads });
+  if (!res.ok) throw new Error(res.error);
+  return (tw.ground[key] = res.G);
+}
+function pinView(th) {   // the view just calibrated from this exact picture: fingerprint it with that picture
+  const v = tw.views[tw.vi]; if (!v) return;
+  v.thumb = thumbPack(th); v.base = 1; tw.ptz.ref = th; tw.ptz.base = 1; tw.ptz.first = null; saveViews();
+}
+function holdView(on) {   // the camera is moving: no overlay, no hand-offs until it's re-aimed
+  if (on && !tw.ptz.held) {
+    tw.ptz.held = { twin: !!TW }; stopTwin();
+    tw.view = null; buildProj(); $('twGo').disabled = true;
+  } else if (!on && tw.ptz.held) {
+    const was = tw.ptz.held; tw.ptz.held = null;
+    if (was.twin && tw.view) startTwin();
+  }
+}
+async function ptzTick() {
+  const P = tw.ptz;
+  if (!tw.cam || !tw.camP || P.busy || P.gaveUp || tw.autoBusy || tw.drag || tw.calib || document.hidden) return;
+  const fr = grabFrame(); if (!fr) return;
+  const th = thumbOf(fr.rgba, fr.W, fr.H, fr.top);
+  if (!P.ref) {   // fingerprint of this view; how well it matches itself a few seconds later = the "same view" level
+    if (!P.first) { P.first = { th, t: Date.now() }; return; }
+    if (Date.now() - P.first.t < 3000) return;
+    const b = thumbCompare(P.first.th, th);
+    P.first = null;
+    if (b.best > b.same + 0.08 && (b.dx || b.dy)) return;   // it moved while we were looking: try again
+    P.ref = th; P.base = Math.max(0.15, b.same);
+    const v = tw.views[tw.vi]; if (v) { v.thumb = thumbPack(th); v.base = P.base; saveViews(); }
+    return;
+  }
+  const m = moveCheck(P.ref, th, P.base);
+  if (!P.held && !m.moved) { P.moving = 0; return; }
+  if (!P.held) {   // two readings in a row (a bus filling the picture is one)
+    if (++P.moving < 2) return;
+    holdView(true); P.last = th; P.still = 0;
+    autoMsg('The camera moved. Holding the overlay until the picture is steady...');
+    return;
+  }
+  // moving: wait for two steady readings, then find the view
+  const st = thumbCompare(P.last, th); P.last = th;
+  if ((st.dx || st.dy) && st.best > st.same + 0.08 || st.same < 0.6 * P.base) { P.still = 0; return; }
+  if (++P.still < 2) return;
+  P.busy = true;
+  try { await reAim(fr, th); } finally { P.busy = false; }
+}
+function knownView(th, skip = -1) {   // best-matching saved view of this camera, or -1
+  let bi = -1, bs = -1;
+  tw.views.forEach((v, i) => {
+    if (!v.thumb || i === skip) return;
+    const c = moveCheck(thumbUnpack(v.thumb), th, v.base || 1);
+    if (!c.moved && c.same > bs) { bs = c.same; bi = i; }
+  });
+  return bi;
+}
+async function reAim(fr, th) {
+  const P = tw.ptz, cam0 = tw.cam;
+  // 1. one of this camera's known views (presets)? PTZ cameras keep refocusing / re-exposing for a few seconds after
+  //    they stop, so give the picture ~3 s to match before paying for a re-aim (some presets only last ~20 s).
+  let bi = knownView(th);
+  for (let k = 0, n = 0; bi < 0 && k < 3 && n < 20; k++, n++) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    if (tw.cam !== cam0) return;
+    const f2 = grabFrame(); if (!f2) continue;
+    const t2 = thumbOf(f2.rgba, f2.W, f2.H, f2.top);
+    if (moveCheck(th, t2).moved && thumbCompare(th, t2).best < 0.5) { fr = f2; th = t2; k = 0; continue; }   // still moving: restart the wait
+    fr = f2; th = t2; bi = knownView(th);
+  }
+  if (bi >= 0) {
+    const was = tw.vi; useView(bi, false); P.prev = was;
+    holdView(false); $('twPtzBox').hidden = bi === was;
+    autoMsg(`The camera moved back to a view it had before - using that view's saved calibration.`);
+    return;
+  }
+  // 2. re-aim from the road paint: position and height kept, aim searched all the way round
+  autoMsg('The camera moved to a new view. Re-aiming from the road paint and curbs in the aerial photo (~10-20 s)...');
+  const cam = tw.cam, p = tw.camP;
+  const fail = (m) => { P.gaveUp = true; autoMsg('Could not re-aim: ' + m + '. Drag the dots (Line up...) or press Auto calibrate.'); };
+  let G;
+  try { G = await groundFor(p); } catch (err) { return fail(err.message); }
+  if (tw.cam !== cam) return;
+  const res = await ptzCall({ type: 'aim', G, rgba: fr.rgba, W: fr.W, H: fr.H, top: fr.top, p0: scaleCam(p, fr.k), o: { lock: true, yawSpan: 180, pitchSpan: 15 } });
+  if (tw.cam !== cam) return;
+  if (!res.ok || !res.r) return fail(res.error || 'no answer');
+  const r = res.r, q = scaleCam(r.p, 1 / fr.k);
+  if (r.fit < 0.35) {   // not confident: leave it held, say so
+    autoMsg(`The camera moved and the road paint doesn't line up well enough to re-aim by itself (${Math.round(r.fit * 100)}% of the paint matched). Drag the dots onto the paint, or press Auto calibrate.`);
+    P.prev = tw.vi; tw.vi = -1; tw.pins = []; tw.autoP = q;   // new view entry, but not trusted: shown for dragging
+    setCamModel(q, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k)); pinView(th); pickDots(); showAlign(true); $('twPtzBox').hidden = false;
+    if (P.held) P.held.twin = false;   // don't restart the twin on a doubtful calibration
+    holdView(false);
+    return;
+  }
+  P.prev = tw.vi; tw.vi = -1; tw.pins = []; tw.autoP = q;
+  setCamModel(q, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k)); pinView(th); pickDots();
+  holdView(false); $('twPtzBox').hidden = false;
+  autoMsg(`Re-aimed from the road paint: ${Math.round(r.fit * 100)}% of the paint lines up. Saved as a new view for this camera. If a line is off, Line up... and drag its dot.`);
+}
+$('twUndoAim').onclick = () => {
+  const P = tw.ptz; if (P.prev == null || !tw.views[P.prev]) return;
+  const i = P.prev; P.prev = null; useView(i, false); saveViews(); $('twPtzBox').hidden = true;
+  autoMsg('Back to the last good calibration for this camera.');
+};
+setInterval(() => { ptzTick().catch((err) => console.error(err)); }, 1000);
+
 // ---------- wiring ----------
 function twinOpenCam(c) {   // called by openCam: load this camera's saved calibration, or work one out
   cancelAuto(); autoMsg('');
   stopTwin(); tw.cam = c; tw.pairs = []; tw.pend = null; tw.fit = null; tw.view = null; tw.calib = false;
   tw.camP = tw.autoP = null; tw.pins = []; tw.dots = []; tw.lines = []; showAlign(false); $('twAlign').disabled = true;
+  tw.views = []; tw.vi = -1; tw.ptz = { ref: null, base: 0, moving: 0, last: null, busy: false, held: null }; $('twPtzBox').hidden = true;
   $('twCalBox').hidden = true;
   const saved = JSON.parse(localStorage.getItem('twin:' + c.name) || 'null');
   if (saved && saved.cam && A) {
