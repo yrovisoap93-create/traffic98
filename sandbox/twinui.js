@@ -34,6 +34,8 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
     <p class="note" id="twHelpMsg"></p>
     <div class="row"><label for="twHelpH">Camera height (m)</label><input type="number" id="twHelpH" min="3" max="80" step="1" value="10" style="width:60px">
       <span class="note">&nbsp;street pole ~9-12, highway mast ~15-25</span></div>
+    <div class="row"><label><input type="checkbox" id="twHelpPtz"> PTZ camera (it swings between views)</label>
+      <span id="twHelpSwBox" hidden>&nbsp;Views: <input type="number" id="twHelpSw" min="2" max="6" step="1" value="2" style="width:40px"></span></div>
     <div class="btns"><button id="twHelpPos">Camera spot</button><button id="twHelpDir">View direction</button><button id="twHelpGo" disabled>Calibrate</button><button id="twHelpX">Close</button></div>
   </div>
   <div id="twAlignBox" hidden>
@@ -241,10 +243,11 @@ function setCamModel(p, W, H, save = true, s = tw) {
 function saveViews(s = tw) {
   if (!s.cam || s.vi < 0) return;
   const v = s.views[s.vi];   // top level = the view in use now (what older saves had), plus every known view
-  localStorage.setItem('twin:' + s.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: s.vi,
+  localStorage.setItem('twin:' + s.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: s.vi, swings: s.swings || null,
     views: s.views.slice(-8).map((q) => ({ cam: q.cam, auto: q.auto, pins: q.pins, W: q.W, H: q.H, thumb: q.thumb, base: q.base, t: q.t })) }));
 }
 function loadCamModel(saved, s = tw) {
+  s.swings = saved.swings || null;   // PTZ: the user's marked view centers [[lon, lat], ...]
   s.views = saved.views && saved.views.length ? saved.views : [{ cam: saved.cam, auto: saved.auto, pins: saved.pins, W: saved.W, H: saved.H }];
   s.vi = Math.min(s.views.length - 1, saved.vi == null ? 0 : saved.vi);
   useView(s.vi, false, s);
@@ -555,6 +558,17 @@ async function aimSplit(G, fr, p0, o) {   // full-circle re-aim: heading slices 
   const good = rs.filter((r) => r.ok && r.r);
   return good.length ? good.reduce((a, b) => (b.r.cost < a.r.cost ? b : a)) : rs[0];
 }
+// PTZ with marked views: search +-20 deg around each marked view center (tilt aimed at it) instead of the full circle
+async function aimSwings(G, fr, p0, swings) {
+  const n = Math.max(1, Math.round(POOL.n / swings.length)), SPAN = 20, D = Math.PI / 180, jobs = [];
+  for (const ll of swings) {
+    const a = toXYp(ll[0], ll[1]), yaw = Math.atan2(a.y - p0.y, a.x - p0.x), pitch = Math.atan2(p0.h, Math.max(5, Math.hypot(a.x - p0.x, a.y - p0.y)));
+    for (let k = 0; k < n; k++) jobs.push(ptzCall({ type: 'aim', G, rgba: fr.rgba, W: fr.W, H: fr.H, top: fr.top,
+      p0: { ...p0, yaw: yaw + (-SPAN + ((2 * k + 1) * SPAN) / n) * D, pitch }, o: { lock: true, yawSpan: Math.ceil(SPAN / n), pitchSpan: 10, zoomSpan: 2 } }));
+  }
+  const rs = await Promise.all(jobs), good = rs.filter((r) => r.ok && r.r);
+  return good.length ? good.reduce((a, b) => (b.r.cost < a.r.cost ? b : a)) : rs[0];
+}
 // road paint + curbs from the state aerial photo around the camera (z19 tiles, ~0.23 m/px), kept for this session
 const GROUND = {};
 function groundFor(cam, p) {
@@ -682,7 +696,12 @@ async function reAim(fr, th, s = tw) {
   let G;
   try { G = await groundFor(cam, p); } catch (err) { return fail(err.message); }
   if (s.cam !== cam) return;
-  const res = await aimSplit(G, fr, scaleCam(p, fr.k), { lock: true, pitchSpan: 15 });
+  let res = s.swings && s.swings.length ? await aimSwings(G, fr, scaleCam(p, fr.k), s.swings) : null;
+  if (s.cam !== cam) return;
+  if (!res || !res.ok || !res.r || res.r.fit < 0.35) {   // not one of the marked views (or no marks): look all the way round
+    const r2 = await aimSplit(G, fr, scaleCam(p, fr.k), { lock: true, pitchSpan: 15 });
+    if (!res || !res.r || (r2.r && r2.r.cost < res.r.cost)) res = r2;
+  }
   if (s.cam !== cam) return;
   if (!res.ok || !res.r) return fail(res.error || 'no answer');
   const r = res.r, q = scaleCam(r.p, 1 / fr.k);
@@ -707,25 +726,33 @@ $('twUndoAim').onclick = () => {
 setInterval(() => { ptzTick().catch((err) => console.error(err)); }, 1000);
 
 // ---------- help calibrate: the user marks the pole, where the picture's middle lands, and the height ----------
-// tw.help: { mode: 'pos' | 'dir' | null (what the next map click sets), pos, aim: [lon, lat] }
+// tw.help: { mode: 'pos' | 'dir' | null (what the next map click sets), pos, aims: [[lon, lat], ...] }
+// PTZ: tick "PTZ camera" and say how many views it swings between; each view's center gets marked (the order doesn't
+// matter). Calibrate works out which marked view the camera is on now; when it swings, the re-aim searches around
+// the marked views first (quick, sure) and only looks all the way round if none of them fits.
+const helpN = () => ($('twHelpPtz').checked ? Math.min(6, Math.max(2, +$('twHelpSw').value || 2)) : 1);
 function helpDraw() {
   const h = tw.help, f = [], P = (c, k) => ({ type: 'Feature', properties: { k }, geometry: { type: 'Point', coordinates: c } });
   if (h && h.pos) f.push(P(h.pos, 'cam'));
-  if (h && h.pos && h.aim) f.push(P(h.aim, 'aim'), { type: 'Feature', properties: { k: 'ray' }, geometry: { type: 'LineString', coordinates: [h.pos, h.aim] } });
+  if (h && h.pos) h.aims.forEach((a) => f.push(P(a, 'aim'), { type: 'Feature', properties: { k: 'ray' }, geometry: { type: 'LineString', coordinates: [h.pos, a] } }));
   map.getSource('twHelp').setData(FC(f));
 }
 function helpMsg(m) {
   const h = tw.help; if (!h) return;
   $('twHelpMsg').textContent = m || (h.mode === 'pos' ? "1. Click the camera's exact spot on the map (the pole). Its listed spot is marked - if that's right, press View direction."
-    : h.mode === 'dir' ? "2. Click the spot on the map that sits in the MIDDLE of the video picture (the camera's center of view)."
+    : h.mode === 'dir' ? (helpN() === 1 ? "2. Click the spot on the map that sits in the MIDDLE of the video picture (the camera's center of view)."
+      : `2. Click the center of view of each view the camera swings to (${h.aims.length} of ${helpN()} marked) - the middle of the picture in each.`)
     : '3. Set the height, then press Calibrate. (Click Camera spot / View direction to change either.)');
-  $('twHelpGo').disabled = !(h.pos && h.aim) || !!h.busy;
+  $('twHelpGo').disabled = !(h.pos && h.aims.length >= helpN()) || !!h.busy;
+  $('twHelpSwBox').hidden = !$('twHelpPtz').checked;
   $('twHelpPos').disabled = $('twHelpDir').disabled = !!h.busy;
   map.getCanvas().style.cursor = h.mode ? 'crosshair' : '';
 }
 function helpOpen(on) {
   if (on && tw.cam) {
-    tw.help = { mode: 'pos', pos: [tw.cam.lon, tw.cam.lat], aim: null };
+    tw.help = { mode: 'pos', pos: [tw.cam.lon, tw.cam.lat], aims: [] };
+    $('twHelpPtz').checked = !!(tw.swings && tw.swings.length > 1);
+    if (tw.swings && tw.swings.length > 1) $('twHelpSw').value = tw.swings.length;
     tw.calib = false; $('twCalBox').hidden = true; showAlign(false);
     // zoom in on the camera, off to the side of its window, so the pole and the road it watches are clickable
     const r = $('cam').getBoundingClientRect(), mc = map.getCanvas().getBoundingClientRect(), left = r.left + r.width / 2 > mc.left + mc.width / 2;
@@ -737,47 +764,54 @@ function helpOpen(on) {
 map.on('click', (e) => {
   const h = tw.help; if (!h || !h.mode) return;
   const ll = [e.lngLat.lng, e.lngLat.lat];
-  if (h.mode === 'pos') { h.pos = ll; h.mode = 'dir'; } else { h.aim = ll; h.mode = null; }
+  if (h.mode === 'pos') { h.pos = ll; h.mode = 'dir'; }
+  else { h.aims.push(ll); if (h.aims.length >= helpN()) { h.aims = h.aims.slice(-helpN()); h.mode = null; } }
   helpDraw(); helpMsg();
 });
 async function helpFit() {
-  const h = tw.help, c = tw.cam; if (!h || !c || !h.pos || !h.aim) return;
+  const h = tw.help, c = tw.cam; if (!h || !c || !h.pos || h.aims.length < helpN()) return;
   if (!A || !A.net) return helpMsg('Press "Simulate this view" with the camera in it first - the roads around it are needed.');
   const fr = grabFrame(); if (!fr) return helpMsg("The video isn't playing yet (or the feed blocks reading its picture), so there's nothing to line up.");
-  const g = toXYp(h.pos[0], h.pos[1]), a = toXYp(h.aim[0], h.aim[1]), Hm = Math.min(80, Math.max(2, +$('twHelpH').value || 10));
+  const g = toXYp(h.pos[0], h.pos[1]), Hm = Math.min(80, Math.max(2, +$('twHelpH').value || 10));
   if (!A.net.list.some((e) => e.pts.some(([x, y]) => Math.hypot(x - g.x, y - g.y) < LC.R))) return helpMsg('No simulated roads near that spot - move the map over the camera and press "Simulate this view" first.');
   const run = ++tw.run, alive = () => tw.run === run && tw.cam === c && tw.help === h, D = Math.PI / 180;
-  const dist = Math.max(5, Math.hypot(a.x - g.x, a.y - g.y)), yaw = Math.atan2(a.y - g.y, a.x - g.x), f0 = fr.W / 2 / Math.tan(22.5 * D);
+  const f0 = fr.W / 2 / Math.tan(22.5 * D), aims = h.aims.slice();
   stopTwin(); h.busy = true; helpMsg(`Lining up the road paint from the aerial photo (${POOL.n} threads, a few seconds)...`);
   try {
     delete GROUND[c.name];   // the paint is cut out around the camera: it moved
     const G = await groundFor(c, { x: g.x, y: g.y });
     if (!alive()) return;
-    // position known: search heading +-30 deg around the clicked direction, tilt +-12, zoom 3x either way of a 45 deg
-    // lens; the height as typed, a bit lower, a bit higher. Split over the worker pool.
-    const SPAN = 30, n = Math.max(1, Math.round(POOL.n / 3)), jobs = [];
-    for (const hk of [0.75, 1, 1.35]) for (let k = 0; k < n; k++) {
-      const off = -SPAN + ((2 * k + 1) * SPAN) / n, hh = Hm * hk;
-      jobs.push(ptzCall({ type: 'aim', G, rgba: fr.rgba, W: fr.W, H: fr.H, top: fr.top,
-        p0: { x: g.x, y: g.y, h: hh, yaw: yaw + off * D, pitch: Math.atan2(hh, dist), f: f0, roll: 0 },
-        o: { lock: true, yawSpan: Math.ceil(SPAN / n), pitchSpan: 12, zoomSpan: 3 } }));
+    // position known: search heading +-30 deg around each marked view center (a PTZ is on one of them now), tilt
+    // +-12, zoom 3x either way of a 45 deg lens; the height as typed, a bit lower, a bit higher. Over the worker pool.
+    const SPAN = 30, n = Math.max(1, Math.round(POOL.n / 3 / aims.length)), jobs = [];
+    for (const ll of aims) {
+      const a = toXYp(ll[0], ll[1]), dist = Math.max(5, Math.hypot(a.x - g.x, a.y - g.y)), yaw = Math.atan2(a.y - g.y, a.x - g.x);
+      for (const hk of [0.75, 1, 1.35]) for (let k = 0; k < n; k++) {
+        const off = -SPAN + ((2 * k + 1) * SPAN) / n, hh = Hm * hk;
+        jobs.push(ptzCall({ type: 'aim', G, rgba: fr.rgba, W: fr.W, H: fr.H, top: fr.top,
+          p0: { x: g.x, y: g.y, h: hh, yaw: yaw + off * D, pitch: Math.atan2(hh, dist), f: f0, roll: 0 },
+          o: { lock: true, yawSpan: Math.ceil(SPAN / n), pitchSpan: 12, zoomSpan: 3 } }));
+      }
     }
     const good = (await Promise.all(jobs)).filter((r) => r.ok && r.r);
     if (!alive()) return;
     if (!good.length) return helpMsg('Could not line it up. Check the two marks and the height, then try again - or use Points... to click matching spots.');
     const r = good.reduce((x, y) => (y.r.cost < x.r.cost ? y : x)).r, q = scaleCam(r.p, 1 / fr.k);
     tw.pairs = []; tw.pins = []; tw.autoP = q; tw.views = []; tw.vi = -1; tw.ptz = newPtz();   // old views were from the wrong spot
+    tw.swings = aims.length > 1 ? aims : null;
     setCamModel(q, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k));
     pinView(thumbOf(fr.rgba, fr.W, fr.H, fr.top));
     helpOpen(false); pickDots(); showAlign(true);
-    autoMsg(`Calibrated from your marks: ${Math.round(r.fit * 100)}% of the road paint lines up (height ${q.h.toFixed(0)} m, ` +
+    autoMsg((aims.length > 1 ? `PTZ with ${aims.length} views marked; when it swings, it re-aims around those first. ` : '') +
+      `Calibrated from your marks: ${Math.round(r.fit * 100)}% of the road paint lines up (height ${q.h.toFixed(0)} m, ` +
       `${(2 * Math.atan(fr.W / 2 / r.p.f) / D).toFixed(0)} deg wide view).` + (r.fit < 0.35 ? ' Not a clear match - drag the dots onto the paint, or re-mark and try again.' : ' If a line is off the paint, drag its dot onto it.'));
   } catch (err) { if (alive()) helpMsg('Could not line it up: ' + err.message); }
   finally { if (tw.help === h) { h.busy = false; helpMsg(); } }
 }
 $('twHelp').onclick = () => helpOpen(!tw.help);
 $('twHelpPos').onclick = () => { tw.help.mode = 'pos'; helpMsg(); };
-$('twHelpDir').onclick = () => { tw.help.mode = 'dir'; helpMsg(); };
+$('twHelpDir').onclick = () => { tw.help.mode = 'dir'; tw.help.aims = []; helpDraw(); helpMsg(); };
+$('twHelpPtz').onchange = $('twHelpSw').onchange = () => { const h = tw.help; if (!h) return; h.aims = h.aims.slice(-helpN()); if (h.mode !== 'pos') h.mode = h.aims.length < helpN() ? 'dir' : null; helpDraw(); helpMsg(); };
 $('twHelpGo').onclick = () => helpFit();
 $('twHelpX').onclick = () => helpOpen(false);
 
@@ -786,7 +820,7 @@ function twinOpenCam(c) {   // called by openCam: load this camera's saved calib
   cancelAuto(); autoMsg(''); helpOpen(false);
   stopTwin(); tw.cam = c; tw.pairs = []; tw.pend = null; tw.fit = null; tw.view = null; tw.calib = false;
   tw.camP = tw.autoP = null; tw.pins = []; tw.dots = []; tw.lines = []; showAlign(false); $('twAlign').disabled = true;
-  tw.views = []; tw.vi = -1; tw.ptz = newPtz(); $('twPtzBox').hidden = true;
+  tw.views = []; tw.vi = -1; tw.swings = null; tw.ptz = newPtz(); $('twPtzBox').hidden = true;
   $('twCalBox').hidden = true;
   const saved = JSON.parse(localStorage.getItem('twin:' + c.name) || 'null');
   if (saved && saved.cam && A) {
