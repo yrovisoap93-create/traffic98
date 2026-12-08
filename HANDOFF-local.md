@@ -1,157 +1,103 @@
-# Traffic98 — handoff to the local model (Qwen 30B)
+# Traffic98 — handoff to the local model (round 2)
 
-You are continuing a hobby project for Justin: a Windows-98-style traffic simulator that runs on real
-OpenStreetMap roads. Claude (the lead) is rate-limited and will pick up your work later. Your job: do the
-tasks below **in order**, run the checks, and leave a report. Small, careful, honest steps beat big ones.
+This is Justin's hobby project: a traffic simulator with a Windows 98 look, running on real OpenStreetMap roads.
+Claude (the lead) is out of weekly tokens. Work the tasks below **in order**. Keep each step small and run
+the checks after it. Be honest about what you actually checked. The round 1 plan (live data T1–T7) is done
+and lives in git history (`git show f4b7e4d:HANDOFF-local.md`); its results are in `local-work/`.
 
-Project root: `C:\Users\godis\projects\traffic98\` (git repo; baseline commit `f4b7e4d`).
-Read first: `design.md` (the whole plan), then skim `sandbox/net.js`, `sandbox/osm.js`.
-Shell is git-bash on Windows. Node.js is installed. Run scripts from `sandbox/`.
+- Root: `C:\Users\godis\projects\traffic98\`. Branch `master`, remote `origin` =
+  github.com/yrovisoap93-create/traffic98 (**private**). Baseline for this round: commit `cd985ed`.
+- Shell: git-bash on Windows. Run node scripts from `sandbox/`. App: `node serve.js` (port 8098), then open
+  `http://localhost:8098/map.html`.
+- Read first: `design.md`, then this file. Core files: `sandbox/net.js` (engine, lanes), `sandbox/osm.js`
+  (OSM → network, demand), `sandbox/twinui.js` (camera calibration + PTZ), `sandbox/camfleet.js` (background
+  camera preload), `sandbox/map.html` (UI).
 
-## Hard rules (break one = stop and write it in the report)
+## Hard rules
+1. **Never fabricate.** Every number in your report must come from output you actually ran. Paste it. If you
+   couldn't check something, write `UNVERIFIED`.
+2. **The gate** must stay green after every change (below). If it goes red: `git checkout -- <file>`, then note it.
+3. **CPU light.** Justin works on this PC. Run one sim at a time, and no sweeps or overnight runs.
+4. **Commit locally** after each task: `git add -A && git -c user.name=Qwen -c user.email=qwen@local commit -m "R2-T<n>: ..."`.
+   **Never `git push`.** Justin tests every change himself, then pushes. No force, no history rewrites.
+5. No accounts, signups, API keys, emails or posts. `sandbox/data/camcache.json` holds stream tokens and is
+   git-ignored. Keep it that way.
+6. Edit core files only in the task that names them, and keep the change as small as possible. If a fix needs
+   more than about 40 changed lines, write it as a proposal in `local-work/proposals/<name>.md` instead.
 
-1. **Do NOT edit** `sandbox/net.js`, `sandbox/osm.js`, `sandbox/map.html`, `sandbox/sim.js`, `design.md`.
-   Claude integrates. You write **only new files** under `local-work/` (create it). If you think a core file
-   needs a change, write the proposed diff in `local-work/proposals/<name>.md` instead.
-2. **Never fabricate.** Every number, URL, license term or test result in your report must come from
-   something you actually ran or read. Paste real command output. If you could not check it, write
-   `UNVERIFIED`. "I don't know" is a good answer here.
-3. **No accounts, no signups, no API keys, no emails/posts.** If a data feed needs registration, record that
-   and move on. Justin decides about signups. Never put a key or password in any file.
-4. **Traffic cameras: view-only, never stored.** Do not save camera images or video to disk except in
-   `local-work/cache/` (git-ignored) for a test, and delete them when done. Never use frames to train
-   anything. Read each agency's terms of use and quote the relevant line.
-5. Tests must run **offline** from saved fixture files (small JSON samples you save in `local-work/fixtures/`).
-   Only the "fetch a sample" steps touch the network.
-6. Keep CPU light: Justin works on this PC. One run at a time, no loops of hundreds of sims.
-7. Commit after each task: `git add local-work && git -c user.name=Qwen -c user.email=qwen@local commit -m "T<n>: <summary>"`.
-   Only `local-work/` files. Never `git push`, never force, never rewrite history.
-
-## The gate (run after EVERY task; all three must print their pass line)
-
+## The gate (run after EVERY task)
 ```
 cd C:/Users/godis/projects/traffic98/sandbox
 node test.js | tail -1        # expect: ALL PASS
 node edittest.js | tail -1    # expect: ALL PASS
 node osmtest.js | tail -3     # expect: no line starting with FAIL
 ```
-You don't touch these files, so they should stay green. If one goes red, you broke something: `git status`,
-undo your change, note it in the report.
+At `cd985ed` all three pass (checked 2026-12-08).
 
----
+## Where things stand (all as of cd985ed)
 
-## Feature goal: live traffic data (speeds, incidents, cameras)
+**Lane wiring (net.js `laneRule` / `laneRange` / `laneTo`).** Every movement i→o returns `[lo, hi, shift]`.
+`lo..hi` are the in-lanes allowed to make the move (lane 0 = curb/right lane), and in-lane `l` lands on
+out-lane `l + shift`. Forks and merges lay the branches side by side. The branch that best continues the road
+(`mainOf`: closest lane count, then straightest) stays lined up. Branches on its right take the curb lanes and
+branches on its left take the inner lanes (`sideBySide`). `laneTo(net, l, inEdge, outEdge)` needs both edges.
+Soak result (600 s, 50% rush), before → after this change: LA 405 cars stuck >2 min went 319 → 98, mean
+freeway speed 14 → 21 km/h, 0 collisions.
 
-Why: right now the sim invents traffic. Live data lets us (a) compare sim speeds against real speeds per road
-(calibration), (b) drop real incidents/closures into the sim as edits (`{op:'close', edge}` already exists),
-(c) show the nearest traffic camera in a Win98 window so Justin can eyeball "is the sim right?".
+**Camera calibration (twinui.js).** An uncalibrated camera opens the "Help calibrate" box (`helpOpen`,
+`helpFit`). The user clicks the pole, then the map spot in the middle of the picture, then sets the height and
+presses Calibrate. The aim and zoom are then searched against the road paint from the aerial photo, over the
+worker pool (~4–8 s). **PTZ:** the user ticks "PTZ camera", picks the number of views (2–6) and clicks the
+center of each. These are saved as `swings` in `localStorage['twin:<camera name>']`. When the camera moves,
+`reAim` tries `aimSwings` first (±20° around each mark) and only does the full-circle `aimSplit` if the fit
+is < 0.35. camfleet.js now only preloads the feeds and saved calibrations. It no longer calibrates in the
+background.
 
-Test area: Fairfax, VA. Bounding box `[38.8420, -77.3130, 38.8500, -77.2995]` (south, west, north, east).
+## Tasks
 
-### T1 — Catalog the sources (research only, no code)
-
-Find live feeds for Virginia / DC / Maryland. Start with these leads (all UNVERIFIED, check every one):
-- VDOT 511 Virginia / VDOT "SmarterRoads" data portal (cameras, incidents, travel speeds)
-- DDOT (DC) traffic cameras and DC open data portal
-- MDOT SHA / CHART (Maryland) cameras and incidents
-- Any free open feed format they use (WZDx work-zone feeds, GTFS-realtime for buses, TMDD)
-- Fairfax County / City of Fairfax open data (signal locations, signal timing if published)
-
-Write `local-work/sources.md`, one table row per feed:
-`name | URL of docs | data (speeds/incidents/cameras/...) | format (JSON/XML/MJPEG/HLS...) | update rate | needs signup? | terms quote + link | usable for us? (yes/no/ask Justin)`.
-Check: every row has a real URL you opened. Rows you couldn't open = `UNVERIFIED`.
-
-### T2 — Save fixtures (only for feeds that need NO signup)
-
-For each no-signup feed with speeds or incidents: fetch ONE sample, trim it to the Fairfax box (or ~20
-records), save to `local-work/fixtures/<source>-sample.json` (convert XML to JSON if needed, keep the original
-field names). Write `local-work/fixtures/README.md`: where each came from, date fetched, what each field means.
-No camera images in fixtures — only camera *metadata* (id, name, lat/lon, image/stream URL).
-Check: `node -e "JSON.parse(require('fs').readFileSync('<file>','utf8'))"` succeeds for each file.
-
-### T3 — Normalizer (`local-work/live/normalize.js`)
-
-Turn each source's format into ONE common shape:
-```js
-// speed reading
-{ kind: 'speed', source, id, lat, lon, bearing /*deg, 0=N, or null*/, road /*name or null*/,
-  speedKmh, freeFlowKmh /*or null*/, time /*ISO*/ }
-// incident / closure
-{ kind: 'incident', source, id, lat, lon, road, type /*crash|closure|work|other*/,
-  lanesBlocked /*number or null*/, allLanes /*bool*/, start, end /*ISO or null*/, text }
-// camera
-{ kind: 'camera', source, id, lat, lon, name, imageUrl /*or null*/, streamUrl /*or null*/, bearing /*or null*/ }
+### R2-T1 — LA 405 merge stalls (net.js, small fix or proposal)
+The soak still stalls at two LA nodes. Tools: `local-work/lanesoak.js` and `local-work/nodeinfo.js`. They need
+serve.js running, because they fetch OSM through it.
 ```
-One function per source: `normalizeVdot(raw) -> [records]` etc. Export them with `module.exports`.
-Test file `local-work/live/test-normalize.js`: load each fixture, normalize, assert every record has the
-required fields with the right types, lat/lon inside Virginia/DC/MD (lat 36–40, lon −84 to −75). Print
-`ALL PASS` at the end or `FAIL <reason>` lines.
-
-### T4 — Snap records onto the sim's roads (`local-work/live/match.js`)
-
-The sim's road network comes from:
-```js
-const fs = require('fs'), N = require('../../sandbox/net.js'), O = require('../../sandbox/osm.js');
-const base = O.osmToBase(JSON.parse(fs.readFileSync('../../sandbox/data/raw.json','utf8')), [38.8420,-77.3130,38.8500,-77.2995]);
-const net = N.buildNet(base);
-// net.list = directed roads: { id, name, from, to, pts:[{x,y}] in local meters, len }
-// base.proj = {lat0, lon0, kx, ky}:  x = (lon - lon0) * kx,  y = (lat - lat0) * ky   (meters; inverse is
-// osmLonLat in osm.js line ~166 — it may not be exported, so just use these two formulas)
+node ../local-work/lanesoak.js 600 la_405        # cars / stuck>2m / mean fast-road km/h / worst nodes
+node ../local-work/nodeinfo.js 33.930,-118.375,33.945,-118.360 143455510 13330131851
 ```
-Write `matchRecord(net, proj, rec) -> { edge, dist, angleDiff } | null`:
-- convert rec lat/lon to local x/y
-- nearest directed road by point-to-polyline distance; skip if farther than 25 m
-- if rec.bearing is known, pick the direction whose heading is within 45° of it, else return both directions
-- if rec.road is known and a candidate's `name` matches (case-insensitive, ignore St/Street/Rd/Road), prefer it
-Test `local-work/live/test-match.js` with **hand-made** records: take 5 real edges from `net.list`, put a
-point 5 m off the middle of each, give the edge's own bearing → must match that exact edge. Put one point
-200 m away from everything → must return null. Print `ALL PASS`.
+If the scripts fail with a require/path error, they were written in a scratch folder. Fix only the require
+paths so they point at `../sandbox/`, and note it.
 
-### T5 — Live → sim (pure functions, no UI)
+Known facts from the last run:
+- Node 143455510: 6 lanes split into a 2-lane exit + 4-lane mainline. Ranges come out as 0–1 and 2–5. Correct.
+- Node 13330131851: a 4-lane mainline and a 1-lane `I 405 EXPR` meet a 4-lane road and a 1-lane EXPR. This is a
+  cross-over between the express lane and the mainline, not a plain fork or merge. Its movement
+  `769195650 → 1561737779` gets range `3,3` with shift `-4`, so it lands at lane clamp(-1) = 0. Check whether
+  that's sane.
 
-In `local-work/live/apply.js`:
-- `incidentsToEdits(net, proj, incidents)` → edit list. `allLanes:true` → `{op:'close', edge}`. Partial
-  blockages: return them separately as `{edge, note}` (the engine has no lane blocks yet; Claude adds that).
-- `speedCompare(net, proj, speeds, simEdgeSpeeds)` → rows `{edge, name, realKmh, simKmh, diff}` plus a
-  GEH-like score. `simEdgeSpeeds` is a plain object `{edgeId: kmh}` — for the test, make one up by hand.
-Test `local-work/live/test-apply.js`: a closure incident on a known edge → produces exactly that close edit,
-and `N.buildNet(base, edits)` doesn't throw. Print `ALL PASS`.
+Steps:
+1. Run both commands and paste the output.
+2. Check whether cars waiting at 13330131851 are waiting on each other ("junction wait" blame) because both
+   movements are treated as conflicting in the junction box.
+3. Fix it only if the fix is obvious and ≤ 40 lines. Re-run the soak and report stuck>2m before and after, then
+   run the gate. Otherwise write `local-work/proposals/la405-crossover.md`.
+4. Also run `lanesoak.js 600 houston_katy` and `lanesoak.js 600 fairfax_big` before and after. They must not
+   get worse (last run: Katy stuck 4, Fairfax stuck 37).
 
-### T6 — Camera window proposal (proposal only — do NOT edit map.html)
+### R2-T2 — Help-calibrate smoke test (browser, no code change unless broken)
+If you can drive a browser: open map.html, zoom to Old Town Fairfax (38.846, -77.306) and press
+"Simulate this view". Open camera "University Drive and Sager Avenue" and walk through Help calibrate, once
+with PTZ ticked and 2 views marked. Report the message text it shows and whether `localStorage` has `swings`.
+Notes:
+- A background browser tab never finishes loading (the map doesn't render), so bring the tab to the front.
+- In a small viewport the side panels cover the map. In that case simulate map clicks with
+  `map.fire('click', {lngLat: new maplibregl.LngLat(lon, lat), point: map.project([lon, lat]), originalEvent: {}})`.
+  Wrap that in `void`: returning the map object breaks CDP.
 
-Write `local-work/proposals/camera-window.md`: how to show the nearest camera when Justin clicks a junction.
-Include: the camera layer (small camera icons from the normalized camera records), a Win98 window with the
-snapshot `<img>` refreshed every N seconds (N from the source's update rate) or the stream if it's a browser-
-playable format, the source/credit line the terms require, and what happens when the image fails to load
-(CORS, offline). Check in a browser that at least one no-signup camera image URL actually loads; say which
-one and how you checked. Write the HTML/JS as a snippet Claude can paste in. No image saving.
+If you can't drive a browser, write `UNVERIFIED` and skip it.
 
-### T7 (stretch, only if T1–T6 are done) — counting cars from a camera: feasibility notes only
+### R2-T3 — Report
+Write `local-work/REPORT-R2.md`: status per task, the gate output (pasted), soak numbers before and after,
+and any questions for Justin. Commit. Don't push.
 
-`local-work/proposals/camera-counting.md`: could we count cars per minute from a camera snapshot with a small
-local detector (e.g. a YOLO-class model on the 4090)? List: frame rate available, image size, whether the terms
-allow automated processing (quote them), what we'd need. **Do not download models or run detection.** This is
-Justin's call.
-
----
-
-## Delivery (how Claude picks it up)
-
-When you stop — finished, stuck, or out of context — **always** leave `local-work/REPORT.md`:
-
-```
-# Local model report — <date/time>
-## Status
-| Task | Status (DONE / PARTIAL / BLOCKED / NOT STARTED) | Commit | One line |
-## Gate output (paste the last run, real output)
-## Per task
-### T<n>
-- Files: ...
-- Commands run + real output (trimmed): ...
-- What works / what doesn't:
-- UNVERIFIED items:
-## Questions for Justin (signups, terms, judgment calls)
-## Proposed core changes (pointers to local-work/proposals/*)
-```
-Then commit it. Claude will read `REPORT.md`, `git log f4b7e4d..HEAD`, rerun every test itself, and
-integrate. If something is half done, say so — a truthful PARTIAL is far more useful than a fake DONE.
+## Open items for Claude / Justin later (don't start these)
+- Live PTZ swing on a real camera has not been watched end to end yet. Justin should mark a real PTZ camera.
+- The help-calibrate accuracy with real (not simulated) clicks is unmeasured.
+- Chrome memory growth during long camera runs (earlier session) was not root-caused.
