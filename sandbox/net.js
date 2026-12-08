@@ -303,7 +303,10 @@ function netLeaderOf(S, c) {
 function junctionAhead(S, c, skip = 0) {   // skip = how many junctions to look past (1 = the one after next)
   const net = S.net;
   let e = edgeOf(c), dist = net.edges[e].len - c.s;
-  for (let j = 1; dist < S.p.approach; j++) {
+  // look ~6 s ahead at speed: a fast car must announce itself before a side road decides it's clear
+  // (at 110 km/h a fixed 80 m is 2.5 s - a ramp car merged in front of a car that could no longer stop)
+  const range = Math.max(S.p.approach, c.v * 6);
+  for (let j = 1; dist < range; j++) {
     const to = net.edges[e].to, nx = nextEdge(c, j);
     if (net.junctions.has(to) && nx && skip-- === 0) return { node: to, dist, inEdge: e, outEdge: nx };
     if (!nx) return null;
@@ -330,6 +333,13 @@ function moveLevel(S, node, i, o, signal) {
   const left = turnAngle(S.net, i, o) > 0.5 ? 0 : 1;
   return (signal ? 0 : 10 * (S.net.edges[i].rank || 1)) + left;
 }
+// room for a whole car just past the box on that exit? (don't block the box)
+function exitRoom(S, node, outEdge, len) {
+  const exit = S.on[outEdge];
+  if (!exit || !exit.length) return true;
+  const tail = exit[exit.length - 1];
+  return tail.s - tail.len >= boxOf(S, node) / 2 + len + 1;
+}
 function mayEnter(S, c, J) {
   const cf = (i, o) => movesConflict(S.net, J.node, J.inEdge, J.outEdge, i, o);
   const signal = !!S.net.signals[J.node], mine = moveLevel(S, J.node, J.inEdge, J.outEdge, signal);
@@ -346,18 +356,45 @@ function mayEnter(S, c, J) {
     const o = head[id], k = o.claim;
     if (!cf(k.inEdge, k.outEdge)) continue;
     if (k.go) return false;
-    const lv = moveLevel(S, J.node, k.inEdge, k.outEdge, signal);
-    if (lv > mine) { if (k.dist < 15 || k.dist / Math.max(o.v, 0.5) < 5) return false; continue; }
+    // it can't go anyway (its exit is backed up): real drivers stop waiting for a car that isn't coming. Without
+    // this a left-turner yielded forever to an oncoming car stuck behind spillback, on a green light with a clear path
+    if (!exitRoom(S, J.node, k.outEdge, o.len)) continue;
+    let lv = moveLevel(S, J.node, k.inEdge, k.outEdge, signal);
+    // a MERGE (same exit, paths don't cross) isn't a stop-sign crossing: you slot in behind it, so a ~2 s gap does,
+    // and in crawling traffic it's a zipper (take turns). A 5 s rule here jammed on-ramps behind busy freeways
+    const merge = k.outEdge === J.outEdge;
+    if (merge && lv > mine && Math.max(o.v, c.v) < 5) lv = mine;
+    // impatience: the gap a side-street driver accepts shrinks from 5 s to 3 s over a minute of waiting
+    const gap = merge ? 2 : Math.max(3, 5 - (S.t - c.claim.t) / 30);
+    if (lv > mine) { if (k.dist < (merge ? 8 : 15) || k.dist / Math.max(o.v, 0.5) < gap) return false; continue; }
     if (lv < mine) continue;
     if (k.t < c.claim.t || (k.t === c.claim.t && o.id < c.id)) return false;
   }
   // don't block the box: need room for my whole car past the box on the exit edge
-  const exit = S.on[J.outEdge];
-  if (exit && exit.length) {
-    const tail = exit[exit.length - 1];
-    if (tail.s - tail.len < boxOf(S, J.node) / 2 + c.len + 1) return false;
+  return exitRoom(S, J.node, J.outEdge, c.len);
+}
+
+// Gridlock ring: every queue waits for the next block to clear and the last waits for the first, so nobody can ever
+// move (seen around Fairfax Blvd / US 29 / Blenheim). Real drivers break it by turning somewhere else. A car that
+// has waited over a minute ONLY because its exit is full takes another exit that has room (not back where it came
+// from) and gets a fresh route from there via S.reroute (set by the map loader). Returns true if it re-planned.
+const REROUTE_WAIT = 60;
+function rerouteIfGridlocked(S, c, J) {
+  if (exitRoom(S, J.node, J.outEdge, c.len)) { c.claim.fullSince = undefined; return false; }
+  c.claim.fullSince ??= S.t;
+  if (S.t - c.claim.fullSince < REROUTE_WAIT) return false;
+  const net = S.net, back = net.edges[J.inEdge].from, k = c.route.indexOf(J.inEdge, c.ri);
+  if (k < 0) return false;
+  for (const o of net.outs[J.node]) {
+    if (o === J.outEdge || net.edges[o].to === back || !exitRoom(S, J.node, o, c.len)) continue;
+    const tail = S.reroute(o, c.r);
+    if (!tail) continue;
+    c.route = c.route.slice(0, k + 1).concat(tail);
+    c.claim = null; S.reroutes = (S.reroutes || 0) + 1;
+    return true;
   }
-  return true;
+  c.claim.fullSince = S.t;   // nowhere better right now: wait another minute before looking again
+  return false;
 }
 
 // camera car, or handed off by the camera under 5 s ago (twin.js)
@@ -412,7 +449,9 @@ function stepNet(S) {
         else if (sig === 'Y') c.claim.go = c.claim.go && edge < (c.v * c.v) / (2 * 3);
         else c.claim.go = mustGo || mayEnter(S, c, J);
       }
-      if (!c.claim.go) {
+      if (!c.claim.go && S.reroute && !c.loop && c.v < 0.5 && sig !== 'R' && sig !== 'Y' && rerouteIfGridlocked(S, c, J)) {
+        acc = Math.min(acc, -2); why = 'junction'; at = J.node;   // hold still; new plan: ask the junction again next step
+      } else if (!c.claim.go) {
         const a2 = nIdm(ov, ov, stopAt + myMoved, d.v0, d.T, 0.5, d.a, d.b);
         if (a2 < acc) { acc = a2; why = sig === 'R' || sig === 'Y' ? 'signal' : 'junction'; at = J.node; lead = null; }
         if (c.v < 0.5) S.waits++;

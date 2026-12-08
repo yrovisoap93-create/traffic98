@@ -183,7 +183,9 @@ function osmRoute(net, first, rnd, maxN = 120) {
     const e = net.edges[cur];
     if (net.deg[e.to] <= 1) return route;   // reached a map edge / dead end: trip over
     let opts = net.outs[e.to].filter((o) => net.edges[o].to !== e.from && Math.abs(turnAngle(net, cur, o)) < 2.6);   // no U-turns
-    if (!opts.length) opts = net.outs[e.to];
+    // hairpin bends drawn in OSM make every exit look like a U-turn: then go by nodes, not angles. Never turn back to
+    // the node I came from (a real U-turn drives head-on into the merge it creates); none left = trip ends here
+    if (!opts.length) opts = net.outs[e.to].filter((o) => net.edges[o].to !== e.from);
     if (!opts.length) return route;
     const wts = opts.map((o) => {
       const ta = Math.abs(turnAngle(net, cur, o));
@@ -209,7 +211,7 @@ function osmEntries(net) {
 // inside = share of those trips that start inside the map (a driveway, a parking lot) instead of at its edge:
 // on a big map, trips from the edge alone never reach the middle.
 function spawnTick(S, vph, maxCars = 600, inside = 0) {
-  if (!S.entries) { S.entries = osmEntries(S.net); S.drng = nRng(S.p.seed * 7 + 3); }
+  if (!S.entries) { S.entries = osmEntries(S.net); S.drng = nRng(S.p.seed * 7 + 3); S.reroute = (first, rnd) => osmRoute(S.net, first, rnd); }
   if (inside > 0) {
     S.insideAcc = (S.insideAcc || 0) + (vph * inside / 3600) * S.p.dt;
     while (S.insideAcc >= 1) { S.insideAcc -= 1; if (S.cars.length < maxCars) spawnInside(S); }
