@@ -72,6 +72,7 @@
         <label><input type="checkbox" id="vTer"><label for="vTer">Terrain (hills)</label></label>
         <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
         <label title="Public DOT / city traffic cameras worldwide (needs node serve.js)"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
+        <span style="grid-column: 1 / -1; color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;yellow camera = live video, white = photo</span>
       </div>
       <div class="row" style="margin-top:6px"><label for="colorBy">Color cars</label>
         <select id="colorBy"><option value="speed">by speed</option><option value="cause">by cause</option></select><span></span></div>
@@ -233,16 +234,17 @@ map.once('style.load', () => {
   map.on('mouseenter', 'livePts', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'livePts', () => { map.getCanvas().style.cursor = ''; });
   // every public traffic camera we know of (worldwide, from serve.js /cams); clustered so 40k points stay fast
-  map.addImage('cam-v', camIcon('#0050c8'), { pixelRatio: 2 });   // live video
-  map.addImage('cam-i', camIcon('#507070'), { pixelRatio: 2 });   // still image (refreshes)
+  map.addImage('cam-v', camIcon('#ffd800'), { pixelRatio: 2 });   // live video: yellow
+  map.addImage('cam-i', camIcon('#ffffff'), { pixelRatio: 2 });   // still image (refreshes): white
   map.addSource('cams', { type: 'geojson', data: FC([]), cluster: true, clusterRadius: 38, clusterMaxZoom: 11 });
   map.addLayer({ id: 'camClu', type: 'circle', source: 'cams', filter: ['has', 'point_count'],
-    paint: { 'circle-color': '#c0c0c0', 'circle-stroke-color': '#000080', 'circle-stroke-width': 2,
+    paint: { 'circle-color': '#ffd800', 'circle-stroke-color': '#000', 'circle-stroke-width': 2.5,
       'circle-radius': ['step', ['get', 'point_count'], 11, 50, 14, 500, 18, 5000, 23] } });
   map.addLayer({ id: 'camCluN', type: 'symbol', source: 'cams', filter: ['has', 'point_count'],
     layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-allow-overlap': true } });
   map.addLayer({ id: 'camPt', type: 'symbol', source: 'cams', filter: ['!', ['has', 'point_count']],
-    layout: { 'icon-image': ['case', ['==', ['get', 'k'], 2], 'cam-v', 'cam-i'], 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.7, 15, 1.1] } });
+    layout: { 'icon-image': ['case', ['==', ['get', 'k'], 2], 'cam-v', 'cam-i'], 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 15, 1.15] } });
+  map.on('sourcedata', (e) => { if (e.sourceId === 'cars' && e.isSourceLoaded) carsBusy = false; });
   map.on('click', 'camClu', (e) => map.easeTo({ center: e.features[0].geometry.coordinates, zoom: map.getZoom() + 2.5 }));
   map.on('click', 'camPt', (e) => openCamAt(+e.features[0].properties.i));
   for (const l of ['camClu', 'camPt']) {
@@ -410,14 +412,14 @@ function showCam(c) {
 }
 // ---------- worldwide camera layer (serve.js /cams; positions only, details fetched on click) ----------
 let CAMV = null;
-function camIcon(col) {   // 32x32 @2x: a little camera on a Win98 button face
-  const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d');
-  g.fillStyle = '#c0c0c0'; g.fillRect(1, 5, 30, 22);
-  g.fillStyle = '#fff'; g.fillRect(1, 5, 30, 2); g.fillRect(1, 5, 2, 22);
-  g.fillStyle = '#000'; g.fillRect(1, 25, 30, 2); g.fillRect(29, 5, 2, 22);
-  g.fillStyle = col; g.fillRect(6, 11, 14, 10); g.beginPath(); g.moveTo(20, 16); g.lineTo(26, 11); g.lineTo(26, 21); g.fill();
-  g.fillStyle = '#fff'; g.fillRect(9, 13, 3, 3);
-  return g.getImageData(0, 0, 32, 32);
+function camIcon(bg) {   // 48x48 @2x = 24 px: black camera on a bright badge, black outline (reads on aerial photos)
+  const c = document.createElement('canvas'); c.width = c.height = 48; const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.beginPath(); g.roundRect(1, 1, 46, 46, 9); g.fill();
+  g.fillStyle = bg; g.beginPath(); g.roundRect(5, 5, 38, 38, 6); g.fill();
+  g.fillStyle = '#000'; g.beginPath(); g.roundRect(9, 16, 21, 16, 3); g.fill();
+  g.beginPath(); g.moveTo(29, 24); g.lineTo(39, 16); g.lineTo(39, 32); g.closePath(); g.fill();
+  g.fillStyle = bg; g.beginPath(); g.arc(19.5, 24, 4.5, 0, 7); g.fill();
+  return g.getImageData(0, 0, 48, 48);
 }
 async function loadAllCams() {
   if (location.protocol === 'file:') return;
@@ -581,7 +583,13 @@ function carColor(c) {
   if (c.v * MS2KMH > 35 || c.root === 'none') return CAUSE_COLORS.none;
   return CAUSE_COLORS[c.root] || CAUSE_COLORS.other;
 }
+// The map turns each car update into 3D shapes on a background worker. Sending a new batch every frame
+// (60/s) faster than it finishes queues them up until the tab runs out of memory (big areas, ~2 min).
+// So: one batch in flight at a time; the next frame after it lands sends the latest positions.
+let carsBusy = false, carsSent = 0;
 function drawCars() {
+  if (carsBusy && performance.now() - carsSent < 3000) return;
+  carsBusy = true; carsSent = performance.now();
   const net = S.net, feats = [];
   for (const c of S.cars) {
     const eid = c.route[c.ri], e = net.edges[eid];
