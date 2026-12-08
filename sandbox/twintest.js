@@ -62,10 +62,14 @@ while (ST.t < 900) {
   // handoff check: a twin car that just stopped being camera-driven vs the true car nearest to it
   const nowExt = new Set(SW.cars.filter((c) => c.ext).map((c) => c.id));
   for (const c of SW.cars) if (wasExt.has(c.id) && !c.ext) {
-    const p = N.edgePoint(net.edges[c.route[c.ri]], Math.max(0, c.s - c.len / 2));
+    const at = (k) => {   // where a car really is: its lane, not the drawn center line (else it matches the car beside it)
+      const q = N.edgePoint(net.edges[k.route[k.ri]], Math.max(0, k.s - k.len / 2)), lo = N.laneOffset(net, k.route[k.ri], k.lane);
+      return { x: q.x + Math.sin(q.th) * lo, y: q.y - Math.cos(q.th) * lo };
+    };
+    const p = at(c);
     let best = null;
     for (const t of ST.cars) {
-      const q = N.edgePoint(net.edges[t.route[t.ri]], Math.max(0, t.s - t.len / 2)), d = Math.hypot(p.x - q.x, p.y - q.y);
+      const q = at(t), d = Math.hypot(p.x - q.x, p.y - q.y);
       if (!best || d < best.d) best = { d, t };
     }
     if (best) handoffs.push({ d: best.d, dv: Math.abs(c.v - best.t.v), same: best.t.route[best.t.ri] === c.route[c.ri], v: best.t.v });
