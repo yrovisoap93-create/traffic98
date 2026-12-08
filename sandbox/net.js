@@ -200,25 +200,74 @@ function edgePoint(e, s) {
 // S.on key for a lane: lane 0 keeps the plain edge id, so single-lane networks are unchanged
 const laneKey = (eid, l) => (l ? eid + '~' + l : eid);
 const nlOf = (net, eid) => net.edges[eid].nl || 1;
-const laneTo = (net, l, eid) => Math.min(l, nlOf(net, eid) - 1);   // lane after driving into eid (a dropped lane merges)
-// lanes that may make movement i -> o (US): left from the inner lane, right from the curb lane, straight from the lanes
-// the next road still has (a lane that ends must merge before). Returns [lo, hi].
-// Turn class is relative: at a junction the exit closest to straight ahead (within 70 deg) is "through", the others are
-// left / right of it; a plain node (road just bends, or one way on) is always through. Cached per movement.
+// lane after driving from edge i into o: in-lane l lands on out-lane l + shift (laneRange's 3rd value; a lane past
+// the out road's last lane merges into it)
+const laneTo = (net, l, i, o) => nClamp(l + (laneRange(net, i, o)[2] || 0), 0, nlOf(net, o) - 1);
+// Lanes that may make movement i -> o, and where they land. Returns [lo, hi, shift]; lane 0 = curb (right) lane.
+//  - fork (every way on within ~35 deg of straight: freeway exits, splits) and merge (all roads in lead to one road
+//    out: on-ramps, carriageways joining): the branch that best continues the road (closest lane count, then
+//    straightest) keeps its lanes lined up with it; branches to its right take the curb lanes, branches to its left
+//    the inner lanes, side by side. Where there aren't enough lanes the boundary lane is shared (an option lane at an
+//    exit, a zipper at an on-ramp). The old rule (through = curb lanes, any branch = one lane, everything in onto lane
+//    0) left a 6-lane freeway's inner lanes nowhere to go at every exit and made every ramp fight the mainline.
+//  - junction (cross streets): left from the inner lane, right from the curb lane, straight from the lanes the next
+//    road still has. Turn class is relative: the exit closest to straight ahead (within 70 deg) is "through", the
+//    others are left / right of it; a plain node (road just bends, or one way on) is always through.
+// Cached per movement.
 function laneRange(net, i, o) {
-  const n = nlOf(net, i);
-  if (n === 1) return [0, 0];
   const key = i + '|' + o, m = (net._lr ||= new Map());
   let r = m.get(key);
-  if (r) return r;
-  const node = net.edges[i].to, back = net.edges[i].from;
+  if (!r) { r = laneRule(net, i, o); m.set(key, r); }
+  return r;
+}
+const FORK_ANG = 0.6;
+function sideOf(net, node, h, eid, out) {   // + = left of heading h, for a point ~40 m along edge eid from the node
+  const e = net.edges[eid], q = edgePoint(e, out ? Math.min(40, e.len) : Math.max(0, e.len - 40)), N0 = net.nodes[node];
+  return Math.cos(h) * (q.y - N0.y) - Math.sin(h) * (q.x - N0.x);
+}
+// branches ordered right -> left; n = lanes of the single road; mainIx = branch lined up with it.
+// -> per branch [start, width]: its lanes sit at positions start..start+width-1 counted in the single road's lanes
+//    (may run past either side: those lanes don't exist there and the edge lane is shared)
+function sideBySide(ws, n, k) {
+  const st = new Array(ws.length);
+  st[k] = Math.max(0, Math.min(ws.slice(0, k).reduce((a, b) => a + b, 0), n - ws[k]));
+  for (let j = k - 1, pos = st[k]; j >= 0; j--) { pos -= ws[j]; st[j] = pos; }
+  for (let j = k + 1, pos = st[k] + ws[k]; j < ws.length; j++) { st[j] = pos; pos += ws[j]; }
+  return st;
+}
+function mainOf(net, list, n, ang) {
+  let k = 0, best = Infinity;
+  list.forEach((x, j) => { const sc = Math.abs(nlOf(net, x) - n) * 10 + Math.abs(ang(x)); if (sc < best) { best = sc; k = j; } });
+  return k;
+}
+function laneRule(net, i, o) {
+  const n = nlOf(net, i), m = nlOf(net, o), node = net.edges[i].to, back = net.edges[i].from;
   const outs = net.outs[node].filter((x) => net.edges[x].to !== back || net.outs[node].length === 1);
+  // fork: in-lane l -> out-lane l - start
+  if (outs.length > 1 && outs.every((x) => Math.abs(turnAngle(net, i, x)) < FORK_ANG)) {
+    const h = edgeDir(net.edges[i], true) + Math.PI, ord = outs.slice().sort((a, b) => sideOf(net, node, h, a, true) - sideOf(net, node, h, b, true));
+    const j = ord.indexOf(o);
+    if (j < 0) return [0, Math.min(n, m) - 1, 0];   // U-turn back
+    const st = sideBySide(ord.map((x) => nlOf(net, x)), n, mainOf(net, ord, n, (x) => turnAngle(net, i, x)))[j];
+    const lo = nClamp(st, 0, n - 1), hi = nClamp(st + m - 1, 0, n - 1);
+    return [lo, Math.max(lo, hi), -st];
+  }
+  // merge: in-lane l -> out-lane l + start
+  const ins = net.ins[node].filter((x) => net.edges[x].from !== net.edges[o].to);
+  if (outs.length === 1 && ins.length > 1 && ins.every((x) => net.outs[node].filter((y) => net.edges[y].to !== net.edges[x].from).length === 1)) {
+    const h = edgeDir(net.edges[o], false), ord = ins.slice().sort((a, b) => sideOf(net, node, h, a, false) - sideOf(net, node, h, b, false));
+    const j = ord.indexOf(i);
+    if (j >= 0) {
+      const st = sideBySide(ord.map((x) => nlOf(net, x)), m, mainOf(net, ord, m, (x) => turnAngle(net, x, o)))[j];
+      const lo = nClamp(-st, 0, n - 1), hi = nClamp(m - 1 - st, 0, n - 1);   // lanes that land on the road (else share the edge lane)
+      return [Math.min(lo, hi), Math.max(lo, hi), st];
+    }
+  }
+  if (n === 1) return [0, 0, 0];
   let thr = null, best = Infinity;
   for (const x of outs) { const a = Math.abs(turnAngle(net, i, x)); if (a < best) { best = a; thr = x; } }
-  if (!net.junctions.has(node) || outs.length < 2 || (o === thr && best < 1.22)) r = [0, Math.min(n, nlOf(net, o)) - 1];
-  else r = turnAngle(net, i, o) > (best < 1.22 ? turnAngle(net, i, thr) : 0) ? [n - 1, n - 1] : [0, 0];
-  m.set(key, r);
-  return r;
+  if (!net.junctions.has(node) || outs.length < 2 || (o === thr && best < 1.22)) return [0, Math.min(n, m) - 1, 0];
+  return turnAngle(net, i, o) > (best < 1.22 ? turnAngle(net, i, thr) : 0) ? [n - 1, n - 1, m - 1 - (n - 1)] : [0, 0, 0];
 }
 // lateral offset (m, + = right of the road's drawn line) of a lane's center, for drawing. Two-way OSM roads are drawn
 // on the center line, so their lanes sit right of it; one-way roads are drawn down the middle.
@@ -334,7 +383,7 @@ function aheadInLane(S, c, l, dist) {
     if (!e) return null;
     const [lo, hi] = laneRange(S.net, pe, e);
     if (l < lo || l > hi) return null;   // my lane ends here (I stop for it); cars beyond are beside me, not ahead
-    l = laneTo(S.net, l, e); pe = e;
+    l = laneTo(S.net, l, pe, e); pe = e;
     const a = S.on[laneKey(e, l)];
     if (a && a.length) { const L = a[a.length - 1]; return L === c ? null : { L, gap: dist + L.s - L.len }; }
     dist += S.net.edges[e].len;
@@ -348,7 +397,7 @@ function behindInLane(S, eid, l, rear) {
   for (const i of net.ins[net.edges[eid].from]) {
     for (let k = 0; k < nlOf(net, i); k++) {
       const a = S.on[laneKey(i, k)], F = a && a[0];
-      if (!F || nextEdge(F, 1) !== eid || laneTo(net, k, eid) !== l) continue;
+      if (!F || nextEdge(F, 1) !== eid || laneTo(net, k, i, eid) !== l) continue;
       const gap = rear + net.edges[i].len - F.s;
       if (!best || gap < best.gap) best = { F, gap };
     }
@@ -365,7 +414,7 @@ function laneEnd(S, c, l, range) {
     if (!nx) return null;
     const [lo, hi] = laneRange(net, e, nx);
     if (l < lo || l > hi) return { dist, node: net.edges[e].to, lo, hi, l };
-    l = laneTo(net, l, nx); e = nx; dist += net.edges[e].len;
+    l = laneTo(net, l, e, nx); e = nx; dist += net.edges[e].len;
   }
   return null;
 }
@@ -379,9 +428,9 @@ function junctionAhead(S, c, skip = 0) {   // skip = how many junctions to look 
   const range = Math.max(S.p.approach, c.v * 6);
   for (let j = 1; dist < range; j++) {
     const to = net.edges[e].to, nx = nextEdge(c, j);
-    if (net.junctions.has(to) && nx && skip-- === 0) return { node: to, dist, inEdge: e, outEdge: nx, inLane: l, outLane: laneTo(net, l, nx) };
+    if (net.junctions.has(to) && nx && skip-- === 0) return { node: to, dist, inEdge: e, outEdge: nx, inLane: l, outLane: laneTo(net, l, e, nx) };
     if (!nx) return null;
-    l = laneTo(net, l, nx); e = nx; dist += net.edges[e].len;
+    l = laneTo(net, l, e, nx); e = nx; dist += net.edges[e].len;
   }
   return null;
 }
@@ -466,7 +515,7 @@ function rerouteIfGridlocked(S, c, J) {
   if (k < 0) return false;
   for (const o of net.outs[J.node]) {
     const [a, b] = laneRange(net, J.inEdge, o);
-    if (o === J.outEdge || net.edges[o].to === back || J.inLane < a || J.inLane > b || !exitRoom(S, J.node, o, c.len, laneTo(net, J.inLane, o))) continue;
+    if (o === J.outEdge || net.edges[o].to === back || J.inLane < a || J.inLane > b || !exitRoom(S, J.node, o, c.len, laneTo(net, J.inLane, J.inEdge, o))) continue;
     const tail = S.reroute(o, c.r);
     if (!tail) continue;
     c.route = c.route.slice(0, k + 1).concat(tail);
@@ -593,7 +642,7 @@ function stepNet(S) {
       if (c.lane < lo || c.lane > hi) S.wrongLane++;   // made a movement its lane may not (should stay ~0)
       c.ri++;
       if (c.loop && c.ri >= c.route.length) c.ri -= c.route.length;
-      c.lane = laneTo(net, c.lane, to);
+      c.lane = laneTo(net, c.lane, from, to);
     }
   }
   if (gone.length) S.cars = S.cars.filter((c) => !gone.includes(c));
@@ -621,7 +670,7 @@ function stepNet(S) {
   S.occ = {};
   for (const c of S.cars) {
     const e = net.edges[edgeOf(c)], prev = c.ri > 0 || c.loop ? c.route[(c.ri - 1 + c.route.length) % c.route.length] : null;
-    if (net.junctions.has(e.to) && e.len - c.s < boxOf(S, e.to) / 2 - 1 && nextEdge(c, 1)) (S.occ[e.to] ||= []).push({ id: c.id, inEdge: edgeOf(c), outEdge: nextEdge(c, 1), inLane: c.lane, outLane: laneTo(net, c.lane, nextEdge(c, 1)), ext: camFresh(S, c) });
+    if (net.junctions.has(e.to) && e.len - c.s < boxOf(S, e.to) / 2 - 1 && nextEdge(c, 1)) (S.occ[e.to] ||= []).push({ id: c.id, inEdge: edgeOf(c), outEdge: nextEdge(c, 1), inLane: c.lane, outLane: laneTo(net, c.lane, edgeOf(c), nextEdge(c, 1)), ext: camFresh(S, c) });
     else if (net.junctions.has(e.from) && c.s - c.len < boxOf(S, e.from) / 2 && prev) (S.occ[e.from] ||= []).push({ id: c.id, inEdge: prev, outEdge: edgeOf(c), inLane: -1, outLane: c.lane, past: true, ext: camFresh(S, c) });
     if (c.claim) {
       const inBox = (S.occ[c.claim.node] || []).some((o) => o.id === c.id);

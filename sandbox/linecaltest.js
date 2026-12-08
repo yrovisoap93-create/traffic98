@@ -109,6 +109,30 @@ nodes.forEach((j, i) => {
     check(e[0] < 0.7 && e[1] < 1.5, `junction ${j}: re-aim after a big PTZ move within 0.7 m median / 1.5 m 90%`);
     check(ms < 20000, `junction ${j}: full-circle re-aim under 20 s`);
   }
+  // 2b. the same full-circle re-aim split into 8 heading slices (the app runs them on 8 workers side by side)
+  {
+    const p0 = { ...truth, yaw: truth.yaw + 140 * D, pitch: truth.pitch + 6 * D, f: truth.f * 0.7 };
+    let best = null, slow = 0;
+    for (const q of L.aimSlices(8)) {
+      const t0 = Date.now(), r = L.lineCalibrate(G, V, { ...p0, yaw: p0.yaw + q.off }, { lock: true, yawSpan: q.span });
+      slow = Math.max(slow, Date.now() - t0);
+      if (r && (!best || r.cost < best.cost)) best = r;
+    }
+    const e = gErr(truth, best.p);
+    console.log(`   split re-aim (8 slices): ${fmt(e)}, fit ${(100 * best.fit).toFixed(0)}%, slowest slice ${slow} ms`);
+    check(e[0] < 0.7 && e[1] < 1.5, `junction ${j}: split full-circle re-aim within 0.7 m median / 1.5 m 90%`);
+  }
+  // 2c. touch-up: a preset that came back ~1 deg off (too small for the move detector) is pulled back onto the paint,
+  //     and a correct aim is left alone
+  {
+    const off = { ...truth, yaw: truth.yaw + 0.9 * D, pitch: truth.pitch - 0.6 * D, f: truth.f * 1.05 };
+    const t0 = Date.now(), r = L.lineTouchUp(G, V, off), ms = Date.now() - t0, e0 = gErr(truth, off), e = gErr(truth, r.p);
+    const k = L.lineTouchUp(G, V, truth), ek = gErr(truth, k.p);
+    console.log(`   touch-up: ${fmt(e0)} -> ${fmt(e)} (${r.moved ? 'moved' : 'kept'}), ${ms} ms; on the right aim: ${k.moved ? 'moved' : 'kept'}, ${fmt(ek)}`);
+    check(r.moved && e[0] < 0.5 && e[1] < 1.2, `junction ${j}: touch-up corrects a ~1 deg preset error`);
+    check(ek[0] < 0.3, `junction ${j}: touch-up leaves a correct aim (within 0.3 m)`);
+    check(ms < 3000, `junction ${j}: touch-up under 3 s`);
+  }
   // 3. (info only, LINECAL_FIRST=1) first time: position off by 12 m, heading unknown, height/zoom guessed
   if (process.env.LINECAL_FIRST) {
     // what the traffic-based auto calibration typically gets: heading within ~10 deg, tilt ~5, height/zoom ~25%, 6 m

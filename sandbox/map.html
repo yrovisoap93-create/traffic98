@@ -98,6 +98,8 @@
         <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
         <label title="Public DOT / city traffic cameras worldwide"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
         <span style="grid-column: 1 / -1; color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;yellow camera = live video, white = photo</span>
+        <label style="grid-column: 1 / -1" title="Every calibrated live camera in view laid on the map at once. Zoomed in, the cameras in view are always started and calibrated in the background so opening one is instant; this only decides whether they're all shown."><input type="checkbox" id="vProjAll"><label for="vProjAll">Project all cams in view</label></label>
+        <span id="fleetStat" style="grid-column: 1 / -1; color: #404040"></span>
         <span style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center">
           <span id="camStat" style="color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;Loading cameras...</span><button id="camNear" style="min-width: 0; padding: 1px 6px">Nearest camera</button></span>
       </div>
@@ -435,6 +437,7 @@ async function loadLive() {
   $('lApply').disabled = !nClose;
 }
 function openCam(i) {   // one of the 'Live data' cameras near the area (Maryland CHART)
+  if (typeof tw !== 'undefined' && tw.help && tw.help.mode) return;   // marking a camera's spot: the click is for that
   const c = L && L.cameras[i]; if (!c) return;
   showCam({ ...c, credit: `MDOT SHA CHART camera, ${c.km} km away.` });
 }
@@ -514,6 +517,7 @@ async function loadAllCams() {
   } catch (e) { CAMS = null; camStat('Cameras unavailable: ' + e.message); console.warn('traffic cams unavailable:', e.message); }
 }
 async function openCamAt(i) {
+  if (typeof tw !== 'undefined' && tw.help && tw.help.mode) return;   // marking a camera's spot: the click is for that
   $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera'; $('camS').textContent = 'Looking up camera...';
   try {
     const r = await fetch(`cam?v=${CAMV}&i=${i}`);
@@ -993,6 +997,7 @@ const MENUS = {
     ['Terrain (hills)', () => tog('vTer'), '', false, $('vTer').checked],
     ['Road speed colors', () => tog('vRoad'), '', false, $('vRoad').checked],
     ['Traffic cameras', () => tog('vCams'), '', false, $('vCams').checked],
+    ['Project all cams in view', () => tog('vProjAll'), '', false, $('vProjAll').checked],
     '-',
     ['Nearest camera', nearestCam, '', !CAMS],
     ['Diagnose window', () => { $('diag').hidden = !$('diag').hidden; $('diagBody').hidden = false; }, '', false, !$('diag').hidden],
@@ -1075,5 +1080,6 @@ for (const w of document.querySelectorAll('.window.float')) {
 }
 </script>
 <script src="twinui.js"></script>
+<script src="camfleet.js"></script>
 </body>
 </html>

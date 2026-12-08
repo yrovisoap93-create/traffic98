@@ -15,3 +15,20 @@
 - New: each entry road brings nl x PER_LANE[rank] (osm.js: freeway 1700, primary 700, secondary 450, tertiary 250, local 60 veh/h/lane; UNVERIFIED round numbers). Slider = % of that rush hour (default 30%). Inside spawns weighted len x nl x PER_LANE. Car cap 25/lane-km (600..8000). MAX_LANES 6 -> 8.
 - Zoom >= 16: roads drawn one line per lane at its offset, colored by that lane's speed.
 - Spawn safety: no spawn if a car on the previous edge would arrive within 2 s; spawn point >= ~4 s before the next junction (fixed an LA freeway rear-end + 6 ramp-merge box conflicts).
+
+
+### 11m. Background cameras and PTZ accuracy
+
+- Zoomed in (zoom >= 14), every live-video camera in view (nearest-first, up to 24) runs in the background
+  (`camfleet.js`): details fetched, HLS stream on a hidden video, saved calibration loaded, or a traffic calibration
+  started if it has none and is inside the sim (4 at a time; they share the one detector). The aerial-photo paint
+  each camera re-aims from is prepared up front. Opening one is then instant; if it's mid-calibration the window
+  waits for that run instead of starting over. Cameras out of view are dropped after 30 s.
+- View > "Project all cams in view" lays every calibrated one on the map together. One WebGL context warps all of
+  them (Chrome caps contexts at ~16); each gets its own canvas source.
+- PTZ: the move watch runs on every running camera, not just the open one. Full-circle re-aim is split into heading
+  slices across a worker pool (hardware threads - 2, max 16): ~12-14 s single-thread becomes the slowest slice, ~2-3 s.
+- Touch-up: a steady view gets a +-3 deg / +-15% zoom correction against the road paint ~5 s after it settles and
+  once a minute, taken only when it clearly fits the paint better. Catches presets that come back slightly off and
+  slow drift - both too small for the move detector (~1 deg). Gated in linecaltest.js: 1-2 m error -> ~0.2-0.3 m,
+  a correct aim left untouched.
