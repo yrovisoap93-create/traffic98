@@ -84,6 +84,7 @@ const GEO = new Map();
 http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
+    if (u.pathname === '/ping') { res.writeHead(200, { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }); return res.end('traffic98'); }   // * so a double-clicked map.html (file://) can find us and hop over   // launcher + page heartbeat
     if (u.pathname === '/live') {
       const bbox = (u.searchParams.get('bbox') || '').split(',').map(Number);
       if (bbox.length !== 4 || bbox.some(isNaN)) { res.writeHead(400); return res.end('bbox=s,w,n,e'); }
@@ -126,7 +127,10 @@ http.createServer(async (req, res) => {
     }
     const f = path.join(ROOT, path.normalize(decodeURIComponent(u.pathname)).replace(/^([\\/]\.\.)+/, ''));
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' });
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });   // never run yesterday's page
     fs.createReadStream(f).pipe(res);
   } catch (e) { res.writeHead(500); res.end(String(e.message || e)); }
+}).on('error', (e) => {   // a second copy started by hand: say so and leave, instead of a scary stack trace
+  if (e.code === 'EADDRINUSE') { console.log(`Traffic98 is already running: open http://localhost:${PORT}/map.html`); process.exit(0); }
+  throw e;
 }).listen(PORT, '127.0.0.1', () => console.log(`Traffic98: http://localhost:${PORT}/map.html`));

@@ -86,7 +86,7 @@
       <div class="sep"></div>
       <button id="here" title="Load the roads inside the current view from OpenStreetMap">Simulate this view</button>
       <button id="editBtn" title="Click a junction to change its signal or close an approach">Edit roads</button>
-      <button id="liveBtn" title="Real incidents, closures, speeds and cameras (Maryland feeds; needs node serve.js)">Live data</button>
+      <button id="liveBtn" title="Real incidents, closures, speeds and cameras (Maryland feeds)">Live data</button>
     </div>
     <div class="row"><label for="vph">Traffic</label><input id="vph" type="range" min="200" max="4000" step="100" value="1500"><output id="vphO"></output></div>
     <fieldset>
@@ -96,7 +96,7 @@
         <label><input type="checkbox" id="vBld" checked><label for="vBld">3D buildings</label></label>
         <label><input type="checkbox" id="vTer"><label for="vTer">Terrain (hills)</label></label>
         <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
-        <label title="Public DOT / city traffic cameras worldwide (needs node serve.js)"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
+        <label title="Public DOT / city traffic cameras worldwide"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
         <span style="grid-column: 1 / -1; color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;yellow camera = live video, white = photo</span>
         <span style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center">
           <span id="camStat" style="color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;Loading cameras...</span><button id="camNear" style="min-width: 0; padding: 1px 6px">Nearest camera</button></span>
@@ -377,11 +377,11 @@ const isFull = (r) => r.allLanes === true || r.vehicleImpact === 'all-lanes-clos
   r.lanes.filter((l) => !/shoulder/i.test(l.laneType || '')).every((l) => String(l.laneStatus).toLowerCase() === 'closed'));
 async function loadLive() {
   $('live').hidden = false; fitOnScreen($('live')); $('lApply').disabled = true;
-  if (location.protocol === 'file:') { $('lStat').textContent = 'Live data needs the local server: run "node serve.js" in the sandbox folder, then open http://localhost:8098/map.html'; return; }
+  if (location.protocol === 'file:') { $('lStat').textContent = 'Live data needs Traffic98 running: start it with the Traffic98 icon on your desktop'; return; }
   $('lStat').textContent = 'Fetching...';
   let o;
   try { const r = await fetch('live?bbox=' + A.base.bbox.join(',')); if (!r.ok) throw new Error('HTTP ' + r.status); o = await r.json(); }
-  catch (err) { $('lStat').textContent = 'Could not reach serve.js: ' + err.message; return; }
+  catch (err) { $('lStat').textContent = 'Traffic98 helper not answering (restart with the desktop icon): ' + err.message; return; }
   // WZDx and CHART often report the same work zone: keep one per place + kind of impact
   const seen = new Set();
   const ev = o.events.filter((r) => { const k = `${r.lat.toFixed(4)},${r.lon.toFixed(4)},${r.vehicleImpact || r.kind}`; return !seen.has(k) && seen.add(k); })
@@ -466,7 +466,7 @@ function camIcon(bg) {   // 48x48 @2x = 24 px: black camera on a bright badge, b
 let CAMS = null;   // [lon, lat, kind] per camera, index = id for /cam
 function camStat(err) {   // say how many cameras there are and how many are in view, so "none here" is never silent
   const el = $('camStat');
-  if (location.protocol === 'file:') err = 'Cameras need the local server: run "node serve.js", open localhost:8098/map.html';
+  if (location.protocol === 'file:') err = 'Cameras need Traffic98 running: start it with the Traffic98 icon on your desktop';
   if (err || !CAMS) { el.textContent = err || 'Loading cameras...'; el.style.color = err ? '#a00000' : '#404040'; $('camNear').disabled = !CAMS; return; }
   const b = map.getBounds(); let n = 0;
   for (const [lo, la] of CAMS) if (lo >= b.getWest() && lo <= b.getEast() && la >= b.getSouth() && la <= b.getNorth()) n++;
@@ -853,6 +853,21 @@ async function overpass(bbox, bld) {
   })).catch((e) => { throw e.errors ? e.errors[0] : e; });
 }
 
+
+// ---------- server guard: opened as a file, or the server stopped -> say so plainly (and fix it if we can) ----------
+const START_MSG = 'Start Traffic98 with the <b>Traffic98</b> icon on your desktop.<br><br>(It starts the helper program the map needs for cameras, live data, address search and new areas, then opens this page.)';
+if (location.protocol === 'file:') {
+  fetch('http://127.0.0.1:8098/ping').then((r) => { if (r.ok) location.replace('http://localhost:8098/map.html'); else throw 0; })
+    .catch(() => winMsg('Traffic98 is not running', 'You opened the map file directly, so cameras, live data and address search won\'t work.<br><br>' + START_MSG));
+} else {
+  let down = false;
+  setInterval(async () => {
+    const up = await fetch('ping', { cache: 'no-store' }).then((r) => r.ok).catch(() => false);
+    if (!up && !down) winMsg('Traffic98 stopped', 'The helper program closed (maybe the PC slept or it was stopped). The cars keep driving here, but cameras and loading new areas won\'t work.<br><br>' + START_MSG);
+    if (up && down) $('about').hidden = true;
+    down = !up;
+  }, 10000);
+}
 
 // ---------- address search (serve.js /geo -> OpenStreetMap Nominatim; straight to Nominatim without serve.js) ----------
 let qHits = [];
