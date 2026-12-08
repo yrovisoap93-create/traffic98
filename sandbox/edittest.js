@@ -1,6 +1,6 @@
 // A/B test of road edits on the Fairfax slice: same demand + seeds, before vs after.
 const fs = require('fs'), N = require('./net.js'), O = require('./osm.js');
-const base = O.osmToBase(JSON.parse(fs.readFileSync('data/raw.json', 'utf8')), [38.8420, -77.3130, 38.8500, -77.2995]);
+const base = O.osmToBase(JSON.parse(fs.readFileSync(__dirname + '/data/raw.json', 'utf8')), [38.8420, -77.3130, 38.8500, -77.2995]);
 const run = (edits, node) => { const g = O.runScenario(N.buildNet(base, edits), { vph: 1500, node }); let r; while (!(r = g.next()).done); return r.value; };
 let fails = 0; const check = (ok, m) => { console.log((ok ? 'ok   ' : 'FAIL ') + m); if (!ok) fails++; };
 const J = '1454754948';   // Main St & Chain Bridge Rd
