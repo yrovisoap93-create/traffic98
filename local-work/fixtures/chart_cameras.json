@@ -1,0 +1,235 @@
+{
+ "data": [
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "I-270 & Old Hundred Rd (MD 109)(CAM 165)",
+   "id": "7a00a1dc01250075004d823633235daa",
+   "lastCachedDataUpdateTime": 1795102615282,
+   "lat": 39.2773,
+   "lon": -77.3236,
+   "milePost": 22.29,
+   "name": "I-270 & Old Hundred Rd (MD 109)",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/7a00a1dc01250075004d823633235daa",
+   "routeNumber": 270,
+   "routePrefix": "IS",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "ICC MD 200 WB, DECKOVER APPROACH, MM 4.7 (C208)",
+   "id": "7f014af00502004e004d06363d235daa",
+   "lastCachedDataUpdateTime": 1795102615281,
+   "lat": 39.137234,
+   "lon": -77.13176,
+   "milePost": 7.24,
+   "name": "ICC MD 200 WB, DECKOVER APPROACH, MM 4.7 (C-208)",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/7f014af00502004e004d06363d235daa",
+   "routeNumber": 200,
+   "routePrefix": "MD",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr3.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "Columbia Pk (US 29) at Fairland Rd",
+   "id": "0701fd2100120075004d823633235daa",
+   "lastCachedDataUpdateTime": 1795102615281,
+   "lat": 39.073334,
+   "lon": -76.95575,
+   "milePost": 7.68,
+   "name": "MC130",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/0701fd2100120075004d823633235daa",
+   "routeNumber": 29,
+   "routePrefix": "US",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "I-95/495 AT MD 4",
+   "id": "6a01d75801f700d700437a45351f0214",
+   "lastCachedDataUpdateTime": 1796609320434,
+   "lat": 38.84008,
+   "lon": -76.86648,
+   "milePost": 10.82,
+   "name": "316012",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/6a01d75801f700d700437a45351f0214",
+   "routeNumber": 95,
+   "routePrefix": "IS",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "Rockville Pk (MD 355) & Cedar La (CAM 36)",
+   "id": "ca014d5302510075004d823633235daa",
+   "lastCachedDataUpdateTime": 1795102615281,
+   "lat": 39.006138,
+   "lon": -77.0978,
+   "milePost": 3.2,
+   "name": "Rockville Pk (MD 355) & Cedar La",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/ca014d5302510075004d823633235daa",
+   "routeNumber": 355,
+   "routePrefix": "MD",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "I-495 S. of Ex 39 MD 190 River Rd",
+   "id": "d401425800f700d700437a45351f0214",
+   "lastCachedDataUpdateTime": 1795102615282,
+   "lat": 38.98167,
+   "lon": -77.172615,
+   "milePost": 1.11,
+   "name": "315008",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/d401425800f700d700437a45351f0214",
+   "routeNumber": 495,
+   "routePrefix": "IS",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr10.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "Garrett A. Morgan Blvd at Ridgefield Blvd",
+   "id": "ef00c25800a7005c0055fa36c4235c0a",
+   "lastCachedDataUpdateTime": 1795102615281,
+   "lat": 38.897903,
+   "lon": -76.86534,
+   "milePost": 0,
+   "name": "Garrett A. Morgan Blvd at Ridgefield Blvd",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/ef00c25800a7005c0055fa36c4235c0a",
+   "routeNumber": 0,
+   "routePrefix": "",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "Connecticut Ave (MD 185) at East West Hwy (MD 410)",
+   "id": "0b01b57900060075004d823633235daa",
+   "lastCachedDataUpdateTime": 1795102615282,
+   "lat": 38.987637,
+   "lon": -77.077736,
+   "milePost": 1.36,
+   "name": "MC15",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/0b01b57900060075004d823633235daa",
+   "routeNumber": 185,
+   "routePrefix": "MD",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "Georgia Ave (MD 97) at University Blvd (MD 193)(CAM 55)",
+   "id": "e000990f025f0075004d823633235daa",
+   "lastCachedDataUpdateTime": 1795102615281,
+   "lat": 39.04136,
+   "lon": -77.052315,
+   "milePost": 1.46,
+   "name": "Georgia Ave (MD 97) at University Blvd (MD 193)",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/e000990f025f0075004d823633235daa",
+   "routeNumber": 193,
+   "routePrefix": "MD",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Wash. DC"
+   ],
+   "cctvIp": "strmr3.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "MD 295 AT MD 193 Greenbelt Rd",
+   "id": "aa01d4760070001b0058fa36c4235c0a",
+   "lastCachedDataUpdateTime": 1795102615281,
+   "lat": 38.99526,
+   "lon": -76.87921,
+   "milePost": 6.5,
+   "name": "316050",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/aa01d4760070001b0058fa36c4235c0a",
+   "routeNumber": 295,
+   "routePrefix": "MD",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Western MD"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "I-70 East of I-270",
+   "id": "9201ff5801f700d700437a45351f0214",
+   "lastCachedDataUpdateTime": 1796652277811,
+   "lat": 39.39761,
+   "lon": -77.42188,
+   "milePost": 53.13,
+   "name": "710002",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/9201ff5801f700d700437a45351f0214",
+   "routeNumber": 70,
+   "routePrefix": "IS",
+   "routeSuffix": ""
+  },
+  {
+   "cameraCategories": [
+    "Baltimore"
+   ],
+   "cctvIp": "strmr5.sha.maryland.gov",
+   "commMode": "ONLINE",
+   "description": "I-97 AT NEW CUT ROAD",
+   "id": "00012848007300bc004c823633235daa",
+   "lastCachedDataUpdateTime": 1796477708513,
+   "lat": 39.128563,
+   "lon": -76.64165,
+   "milePost": 12.2,
+   "name": "502021",
+   "opStatus": "OK",
+   "publicVideoURL": "https://chart.maryland.gov/Video/GetVideo/00012848007300bc004c823633235daa",
+   "routeNumber": 97,
+   "routePrefix": "IS",
+   "routeSuffix": ""
+  }
+ ],
+ "success": true,
+ "totalCount": 553,
+ "_trim_note": "trimmed from 553 to 12 (DC-area routes preferred); full feed: https://chartexp1.sha.maryland.gov/CHARTExportClientService/getCameraMapDataJSON.do"
+}

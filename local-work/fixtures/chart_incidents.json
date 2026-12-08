@@ -1,0 +1,290 @@
+{
+ "data": [
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "STUCK ON RED",
+      "actionType": "Other"
+     },
+     {
+      "actionDescription": "",
+      "actionType": "Signal Stuck"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Prince George's",
+   "createTime": 1796698054000,
+   "description": "Action Event @ US 1 (BALTIMORE AVE) @ HARTWICK RD [Traffic Control Signal]",
+   "direction": "North",
+   "id": "0401d8691c0104ea006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796698058808,
+   "lat": 38.979595,
+   "lon": -76.93784,
+   "name": "Action Event @ US 1 (BALTIMORE AVE) @ HARTWICK RD [Traffic Control Signal]",
+   "opCenter": "SOC",
+   "other": "911",
+   "participantOnScene": false,
+   "participants": [
+    "SHA Signal Ops Unit - SG80616"
+   ],
+   "source": "Local Police",
+   "startDateTime": 1793720682000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "",
+      "actionType": "Signal Red Arrow Out"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Prince George's",
+   "createTime": 1796679428000,
+   "description": "Action Event @ MD 201 (KENILWORTH AVE) @ GOOD LUCK RD [Traffic Control Signal]",
+   "direction": "North",
+   "id": "3e000949beac00ca006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796697520215,
+   "lat": 38.97204,
+   "lon": -76.915215,
+   "name": "Action Event @ MD 201 (KENILWORTH AVE) @ GOOD LUCK RD [Traffic Control Signal]",
+   "opCenter": "SOC",
+   "other": "",
+   "participantOnScene": false,
+   "participants": [],
+   "source": "Citizen",
+   "startDateTime": 1791667274000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "WB 193-LEFT SIGNAL",
+      "actionType": "Other"
+     },
+     {
+      "actionDescription": "",
+      "actionType": "Signal Red Bulb Out"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Prince George's",
+   "createTime": 1796679917000,
+   "description": "Action Event @ MD 193 (GREENBELT RD) @ HANOVER PKWY [Traffic Control Signal]",
+   "direction": "East",
+   "id": "d9ffdb0884b90000006bd32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796697520212,
+   "lat": 38.994038,
+   "lon": -76.87443,
+   "name": "Action Event @ MD 193 (GREENBELT RD) @ HANOVER PKWY [Traffic Control Signal]",
+   "opCenter": "SOC",
+   "other": "CITY OF GREENBELT",
+   "participantOnScene": false,
+   "participants": [],
+   "source": "Local Police",
+   "startDateTime": 1795209480000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "",
+      "actionType": "Signal Green Arrow Out"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Prince George's",
+   "createTime": 1796680034000,
+   "description": "Action Event @ MD 223 (WOODYARD RD) @ RAMP 4 FR RAMP 1 (FR MD 5) TO MD 223 EB (MB) [Opticom Fire Pre-Emption Signal]",
+   "direction": "North",
+   "id": "dd00c453d1200517006bd32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796697520211,
+   "lat": 38.768463,
+   "lon": -76.884125,
+   "name": "Action Event @ MD 223 (WOODYARD RD) @ RAMP 4 FR RAMP 1 (FR MD 5) TO MD 223 EB (MB) [Opticom Fire Pre-Emption Signal]",
+   "opCenter": "SOC",
+   "other": "",
+   "participantOnScene": false,
+   "participants": [],
+   "source": "Citizen",
+   "startDateTime": 1796677715000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "DMS 8301",
+      "actionType": "Other"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Montgomery",
+   "createTime": 1796679683000,
+   "description": "Action Event @ MD 119 PAST GREAT SENECA HWY(ICC TRS BCKUP)",
+   "direction": "East",
+   "id": "b4004cf91bc004d8006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796697520215,
+   "lat": 39.10327,
+   "lon": -77.20619,
+   "name": "Action Event @ MD 119 PAST GREAT SENECA HWY(ICC TRS BCKUP)",
+   "opCenter": "AOC South",
+   "other": "DON BEST 443-324-7939",
+   "participantOnScene": false,
+   "participants": [],
+   "source": "Maryland Transportation Authority",
+   "startDateTime": 1792590073000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "",
+      "actionType": "Signal Green Bulb Out"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Charles",
+   "createTime": 1796679930000,
+   "description": "Action Event @ BILLINGSLEY RD @ MIDDLETOWN RD [Traffic Control Signal]",
+   "direction": "West",
+   "id": "66011963ba66030e006bd32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796697520214,
+   "lat": 38.610294,
+   "lon": -76.974754,
+   "name": "Action Event @ BILLINGSLEY RD @ MIDDLETOWN RD [Traffic Control Signal]",
+   "opCenter": "SOC",
+   "other": "CHARLES COUNTY",
+   "participantOnScene": false,
+   "participants": [],
+   "source": "Local Police",
+   "startDateTime": 1796105827000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "",
+      "actionType": "Signal Twisted"
+     },
+     {
+      "actionDescription": "",
+      "actionType": "Signal Green Bulb Out"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Charles",
+   "createTime": 1796695875000,
+   "description": "Action Event @ HOLLY TREE LA @ WESTERN PKWY [Traffic Control Signal]",
+   "direction": "West",
+   "id": "f8ffd38809dc08f8006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796697520215,
+   "lat": 38.646404,
+   "lon": -76.89622,
+   "name": "Action Event @ HOLLY TREE LA @ WESTERN PKWY [Traffic Control Signal]",
+   "opCenter": "SOC",
+   "other": "301-609-3400",
+   "participantOnScene": false,
+   "participants": [
+    "SHA Signal Ops Unit - SG04823"
+   ],
+   "source": "Local Police",
+   "startDateTime": 1794694280000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": [
+     {
+      "actionDescription": "",
+      "actionType": "Signal Involved In Crash"
+     }
+    ]
+   },
+   "closed": false,
+   "county": "Saint Mary's",
+   "createTime": 1796679319000,
+   "description": "Action Event @ MD 246 (GREAT MILLS RD) @ QUATMAN RD [School Warning Beacon]",
+   "direction": "East",
+   "id": "000043f886bf05c3006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796697520211,
+   "lat": 38.25455,
+   "lon": -76.48011,
+   "name": "Action Event @ MD 246 (GREAT MILLS RD) @ QUATMAN RD [School Warning Beacon]",
+   "opCenter": "SOC",
+   "other": "SIGN SHOP",
+   "participantOnScene": false,
+   "participants": [
+    "SHA Signal Ops Unit - 01328SG",
+    "SHA Signal Ops Unit - SG27158 no AVL"
+   ],
+   "source": "State Highway Administration",
+   "startDateTime": 1791213560000,
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 249,
+   "vehicles": "0 vehicles involved."
+  }
+ ],
+ "success": true,
+ "totalCount": 60,
+ "_trim_note": "trimmed from 60 to 8; full feed: https://chartexp1.sha.maryland.gov/CHARTExportClientService/getEventMapDataJSON.do"
+}

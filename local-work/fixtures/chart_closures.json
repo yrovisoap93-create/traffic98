@@ -1,0 +1,663 @@
+{
+ "data": [
+  {
+   "additionalData": {
+    "actionTypes": []
+   },
+   "closed": false,
+   "closureDays": "",
+   "closureEndDate": -1,
+   "closureEndTime": -1,
+   "closureStartDate": -1,
+   "closureStartTime": -1,
+   "county": "Baltimore",
+   "createTime": 1796697574000,
+   "description": "Active Closure @ MD 45 NORTH/SOUTH BETWEEN BURKE AVE AND JOPPA RD E",
+   "direction": "North/South",
+   "id": "4c0092ec85370258006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [
+    {
+     "laneDescription": "RS",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 0,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 0,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "south",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1796695084000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "Dbl Ylw",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 0,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Double Yellow Line"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 0,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "north",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1796695086000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "RS",
+     "laneDirection": "north",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1796695086000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    }
+   ],
+   "lanesClosed": "1/2 Southbound-left Traffic Lane, 1/2 Northbound-right Traffic Lane, Shoulder closed",
+   "lanesStatus": "1/2 Southbound-left Traffic Lane, 1/2 Northbound-right Traffic Lane, Shoulder closed",
+   "lastCachedDataUpdateTime": 1796697578387,
+   "lat": 39.39525,
+   "lon": -76.60387,
+   "name": "Planned Closure @ MD 45 NORTH/SOUTH BETWEEN BURKE AVE AND JOPPA RD E",
+   "opCenter": "SOC",
+   "other": "JOSH 443 845 3317",
+   "participantOnScene": false,
+   "participants": [],
+   "planned": false,
+   "publicComments": "",
+   "reason": "",
+   "source": "Lane Closure Permits",
+   "startDateTime": 1796695071000,
+   "trackingNumber": "D4-C-BA-2025-1931",
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 3,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": []
+   },
+   "closed": false,
+   "closureDays": "",
+   "closureEndDate": -1,
+   "closureEndTime": -1,
+   "closureStartDate": -1,
+   "closureStartTime": -1,
+   "county": "Baltimore",
+   "createTime": 1796679533000,
+   "description": "Active Closure @ MD 695 SOUTH AT DUNHILL RD",
+   "direction": "South",
+   "id": "7f00b23923ad030d0066d32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [
+    {
+     "laneDescription": "RS",
+     "laneDirection": "south",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1711454021000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "south",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1711454021000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "Dbl Ylw",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 0,
+     "laneTrafficFlowDirection": "none",
+     "laneType": "Double Yellow Line"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 0,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "RS",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 0,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    }
+   ],
+   "lanesClosed": "1/1 Southbound-Traffic Lane, Shoulder closed",
+   "lanesStatus": "1/1 Southbound-Traffic Lane, Shoulder closed",
+   "lastCachedDataUpdateTime": 1796679537554,
+   "lat": 39.252186,
+   "lon": -76.525505,
+   "name": "Planned Closure @ MD 695 SOUTH AT DUNHILL RD",
+   "opCenter": "SOC",
+   "other": "4403",
+   "participantOnScene": false,
+   "participants": [],
+   "planned": false,
+   "publicComments": "",
+   "reason": "",
+   "source": "State Highway Administration",
+   "startDateTime": 1712172346000,
+   "trackingNumber": "",
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 3,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": []
+   },
+   "closed": false,
+   "closureDays": "",
+   "closureEndDate": -1,
+   "closureEndTime": -1,
+   "closureStartDate": -1,
+   "closureStartTime": -1,
+   "county": "Anne Arundel",
+   "createTime": 1796679475000,
+   "description": "Active Closure @ MD 170 SOUTH PAST AMTRAK WAY",
+   "direction": "South",
+   "id": "5e0129ed6f7a06a1006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [
+    {
+     "laneDescription": "RS",
+     "laneDirection": "south",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1788967665000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1788967572000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1788967572000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "Dbl Ylw",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1788967572000,
+     "laneTrafficFlowDirection": "none",
+     "laneType": "Double Yellow Line"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1788967572000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1788967572000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "RS",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1788967572000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    }
+   ],
+   "lanesClosed": "Southbound-Shoulder closed",
+   "lanesStatus": "Southbound-Shoulder closed",
+   "lastCachedDataUpdateTime": 1796679480018,
+   "lat": 39.18476,
+   "lon": -76.68979,
+   "name": "Planned Closure @ MD 170 SOUTH PAST AMTRAK WAY",
+   "opCenter": "SOC",
+   "other": "",
+   "participantOnScene": false,
+   "participants": [],
+   "planned": false,
+   "publicComments": "",
+   "reason": "",
+   "source": "Lane Closure Permits",
+   "startDateTime": 1788967738000,
+   "trackingNumber": "D5-S-AA-2026-1360",
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 3,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": []
+   },
+   "closed": false,
+   "closureDays": "",
+   "closureEndDate": -1,
+   "closureEndTime": -1,
+   "closureStartDate": -1,
+   "closureStartTime": -1,
+   "county": "Montgomery",
+   "createTime": 1796679570000,
+   "description": "Active Closure @ MD 97 SOUTH FROM US 29 TO MD 193",
+   "direction": "South",
+   "id": "93002b09ff9d0506006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [
+    {
+     "laneDescription": "RS",
+     "laneDirection": "south",
+     "laneStatus": "unknown",
+     "laneStatusTimestamp": 1779244710000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L3",
+     "laneDirection": "south",
+     "laneStatus": "unknown",
+     "laneStatusTimestamp": 1779244710000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1778725067000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1778725067000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "LS",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1778725067000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "Median",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1778725067000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Median"
+    },
+    {
+     "laneDescription": "LS",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1779244707000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1779244707000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1778725067000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L3",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1779086580000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "RS",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1779086580000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    }
+   ],
+   "lanesClosed": "All lanes open",
+   "lanesStatus": "All lanes open",
+   "lastCachedDataUpdateTime": 1796679574096,
+   "lat": 38.99611,
+   "lon": -77.028114,
+   "name": "Planned Closure @ MD 97 SOUTH FROM US 29 TO MD 193",
+   "opCenter": "SOC",
+   "other": "MAHAMMOD  730 389 4566",
+   "participantOnScene": false,
+   "participants": [],
+   "planned": false,
+   "publicComments": "",
+   "reason": "",
+   "source": "Lane Closure Permits",
+   "startDateTime": 1779238190000,
+   "trackingNumber": "D3-C-MO-2026-1035",
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 3,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": []
+   },
+   "closed": false,
+   "closureDays": "",
+   "closureEndDate": -1,
+   "closureEndTime": -1,
+   "closureStartDate": -1,
+   "closureStartTime": -1,
+   "county": "Washington",
+   "createTime": 1796679615000,
+   "description": "Active Closure @ I-81 NORTH FROM CTY MP 10.5 TO CTY MP 11 (MM 10.6-11.0)",
+   "direction": "North",
+   "id": "a000e40664bd04d9006ad32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [
+    {
+     "laneDescription": "RS",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "LS",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "Median",
+     "laneDirection": "south",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "none",
+     "laneType": "Median"
+    },
+    {
+     "laneDescription": "LS",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "north",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1791574026000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "RS",
+     "laneDirection": "north",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1792654627000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    }
+   ],
+   "lanesClosed": "Northbound-right Shoulder closed",
+   "lanesStatus": "Northbound-right Shoulder closed",
+   "lastCachedDataUpdateTime": 1796679620178,
+   "lat": 39.70143,
+   "lon": -77.739845,
+   "name": "Planned Closure @ I-81 NORTH FROM CTY MP 10.5 TO CTY MP 11 (MM 10.6-11.0)",
+   "opCenter": "SOC",
+   "other": "",
+   "participantOnScene": false,
+   "participants": [],
+   "planned": false,
+   "publicComments": "",
+   "reason": "",
+   "source": "Lane Closure Permits",
+   "startDateTime": 1792654602000,
+   "trackingNumber": "D6-N-WA-2026-1204",
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 3,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": []
+   },
+   "closed": false,
+   "closureDays": "",
+   "closureEndDate": -1,
+   "closureEndTime": -1,
+   "closureStartDate": -1,
+   "closureStartTime": -1,
+   "county": "Frederick",
+   "createTime": 1796698115000,
+   "description": "Active Closure @ US 340 EAST/WEST BETWEEN BURKITTSVILLE RD AND JEFFERSON NATIONAL PIKE",
+   "direction": "East/West",
+   "id": "440125409f5603300069d32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [
+    {
+     "laneDescription": "RS",
+     "laneDirection": "west",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1764775518000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "west",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1764772544000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "west",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1764772544000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "LS",
+     "laneDirection": "west",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1764775518000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "Median",
+     "laneDirection": "west",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1764772544000,
+     "laneTrafficFlowDirection": "none",
+     "laneType": "Median"
+    },
+    {
+     "laneDescription": "LS",
+     "laneDirection": "east",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1764775518000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    },
+    {
+     "laneDescription": "L1",
+     "laneDirection": "east",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1764772544000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "L2",
+     "laneDirection": "east",
+     "laneStatus": "open",
+     "laneStatusTimestamp": 1764772544000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Traffic Lane"
+    },
+    {
+     "laneDescription": "RS",
+     "laneDirection": "east",
+     "laneStatus": "closed",
+     "laneStatusTimestamp": 1764775518000,
+     "laneTrafficFlowDirection": "primary",
+     "laneType": "Shoulder"
+    }
+   ],
+   "lanesClosed": "Westbound-both Shoulders, Eastbound-both Shoulders closed",
+   "lanesStatus": "Westbound-both Shoulders, Eastbound-both Shoulders closed",
+   "lastCachedDataUpdateTime": 1796698120105,
+   "lat": 39.33974,
+   "lon": -77.64032,
+   "name": "Planned Closure @ US 340 EAST/WEST BETWEEN BURKITTSVILLE RD AND JEFFERSON NATIONAL PIKE",
+   "opCenter": "SOC",
+   "other": "",
+   "participantOnScene": false,
+   "participants": [],
+   "planned": false,
+   "publicComments": "",
+   "reason": "",
+   "source": "Lane Closure Permits",
+   "startDateTime": 1764775492000,
+   "trackingNumber": "D7-C-FR-2025-2583",
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 3,
+   "vehicles": "0 vehicles involved."
+  },
+  {
+   "additionalData": {
+    "actionTypes": []
+   },
+   "closed": false,
+   "closureDays": "",
+   "closureEndDate": -1,
+   "closureEndTime": -1,
+   "closureStartDate": -1,
+   "closureStartTime": -1,
+   "county": "Baltimore City",
+   "createTime": 1796692774000,
+   "description": "Active Closure @ MARTIN LUTHER KING BLVD JR TO WASHINGTON BLVD",
+   "direction": "South",
+   "id": "180146c8e2530517006bd32ec4235c0a",
+   "incidentType": "Other",
+   "lanes": [],
+   "lanesClosed": "",
+   "lanesStatus": "",
+   "lastCachedDataUpdateTime": 1796692775619,
+   "lat": 39.2834,
+   "lon": -76.62624,
+   "name": "Planned Closure @ MARTIN LUTHER KING BLVD JR TO WASHINGTON BLVD",
+   "opCenter": "AOC Central",
+   "other": "KURT HENDRICKS 443-938-4877",
+   "participantOnScene": false,
+   "participants": [],
+   "planned": false,
+   "publicComments": "",
+   "reason": "",
+   "source": "Lane Closure Permits",
+   "startDateTime": 1796690894000,
+   "trackingNumber": "D8-E-BC-2026-486",
+   "trafficAlert": false,
+   "trafficAlertTextMsg": "",
+   "type": 3,
+   "vehicles": "0 vehicles involved."
+  }
+ ],
+ "success": true,
+ "totalCount": 88,
+ "_trim_note": "trimmed from 88 to 7 (lane-detail preferred); full feed: https://chartexp1.sha.maryland.gov/CHARTExportClientService/getActiveClosureMapDataJSON.do"
+}

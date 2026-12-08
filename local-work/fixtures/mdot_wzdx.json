@@ -1,0 +1,1197 @@
+{
+ "feed_info": {
+  "publisher": "Maryland DOT SHA",
+  "contact_name": "RITIS Support",
+  "contact_email": "support@ritis.org",
+  "update_frequency": 60,
+  "update_date": "2026-12-08T02:48:36Z",
+  "version": "4.1",
+  "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "data_sources": [
+   {
+    "data_source_id": "1a5b4354-1926-4aee-b121-e27fc9f3c37e",
+    "organization_name": "Maryland DOT SHA",
+    "contact_name": "Carole Delion",
+    "contact_email": "CDelion@mdot.maryland.gov"
+   }
+  ]
+ },
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "id": "000102f5e2520517006bd32ec4235c0a_North",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "closed",
+      "type": "shoulder"
+     },
+     {
+      "order": 2,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 6,
+      "status": "open",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "related_road_events": [
+      {
+       "type": "related-work-zone",
+       "id": "000102f5e2520517006bd32ec4235c0a_South"
+      }
+     ],
+     "road_names": [
+      "MD542",
+      "LOCH RAVEN BLVD"
+     ],
+     "direction": "northbound",
+     "description": "Active Closure @ MD 542 NORTH/SOUTH AT JOPPA RD E",
+     "creation_date": "2026-12-08T00:45:50Z",
+     "update_date": "2026-12-08T01:06:34Z"
+    },
+    "ending_cross_street": "CO8762",
+    "start_date": "2026-12-08T00:45:50Z",
+    "end_date": "2027-01-30T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -76.563339,
+      39.397291
+     ]
+    ]
+   }
+  },
+  {
+   "id": "000102f5e2520517006bd32ec4235c0a_South",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "median"
+     },
+     {
+      "order": 2,
+      "status": "closed",
+      "type": "shoulder"
+     },
+     {
+      "order": 3,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 6,
+      "status": "open",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "related_road_events": [
+      {
+       "type": "related-work-zone",
+       "id": "000102f5e2520517006bd32ec4235c0a_North"
+      }
+     ],
+     "road_names": [
+      "MD542",
+      "LOCH RAVEN BLVD"
+     ],
+     "direction": "southbound",
+     "description": "Active Closure @ MD 542 NORTH/SOUTH AT JOPPA RD E",
+     "creation_date": "2026-12-08T00:45:50Z",
+     "update_date": "2026-12-08T01:06:34Z"
+    },
+    "beginning_cross_street": "CO8762",
+    "start_date": "2026-12-08T00:45:50Z",
+    "end_date": "2027-01-30T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -76.563339,
+      39.397291
+     ]
+    ]
+   }
+  },
+  {
+   "id": "0100ccffa7bb0516006bd32ec4235c0a_E",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "I70",
+      "EISENHOWER MEMORIAL HWY"
+     ],
+     "direction": "eastbound",
+     "description": "Active Closure @ I-70 EAST FROM MM 10.0 TO EXIT 12 MD 56 BIG POOL RD (EB) (MM 10.0-12.0)",
+     "creation_date": "2026-12-07T16:47:24Z",
+     "update_date": "2026-12-07T17:08:33Z"
+    },
+    "start_date": "2026-12-07T16:47:24Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -78.043736,
+      39.649016
+     ],
+     [
+      -78.018888,
+      39.629684
+     ]
+    ],
+    "bbox": [
+     -78.043736,
+     39.629684,
+     -78.018888,
+     39.649016
+    ]
+   },
+   "bbox": [
+    -78.043736,
+    39.629684,
+    -78.018888,
+    39.649016
+   ]
+  },
+  {
+   "id": "01027e73760404da006ad32ec4235c0a_East",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "related_road_events": [
+      {
+       "type": "related-work-zone",
+       "id": "01027e73760404da006ad32ec4235c0a_West"
+      }
+     ],
+     "road_names": [
+      "CO140",
+      "SHOWALTER RD"
+     ],
+     "direction": "eastbound",
+     "description": "Active Closure @ SHOWALTER RD EAST/WEST AT MARYLAND VETERANS MEMORIAL HWY",
+     "creation_date": "2026-10-22T12:41:26Z",
+     "update_date": "2026-11-19T15:22:41Z"
+    },
+    "beginning_cross_street": "I81",
+    "start_date": "2026-10-22T12:41:26Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -77.739359,
+      39.700509
+     ]
+    ]
+   }
+  },
+  {
+   "id": "01027e73760404da006ad32ec4235c0a_West",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "median"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "related_road_events": [
+      {
+       "type": "related-work-zone",
+       "id": "01027e73760404da006ad32ec4235c0a_East"
+      }
+     ],
+     "road_names": [
+      "CO140",
+      "SHOWALTER RD"
+     ],
+     "direction": "westbound",
+     "description": "Active Closure @ SHOWALTER RD EAST/WEST AT MARYLAND VETERANS MEMORIAL HWY",
+     "creation_date": "2026-10-22T12:41:26Z",
+     "update_date": "2026-11-19T15:22:41Z"
+    },
+    "ending_cross_street": "I81",
+    "start_date": "2026-10-22T12:41:26Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -77.739359,
+      39.700509
+     ]
+    ]
+   }
+  },
+  {
+   "id": "0301e7eb666001b2006ad32ec4235c0a_E",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 2,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "MD227",
+      "LIVINGSTON RD"
+     ],
+     "direction": "eastbound",
+     "description": "Active Closure @ MD 227 EAST BETWEEN LIVINGSTON RD AND INDIAN HEAD HWY",
+     "creation_date": "2026-09-22T11:05:33Z",
+     "update_date": "2026-11-19T15:22:41Z"
+    },
+    "beginning_cross_street": "MD224",
+    "ending_cross_street": "MD210",
+    "start_date": "2026-09-22T11:05:33Z",
+    "end_date": "2027-03-16T04:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -77.073026,
+      38.627134
+     ],
+     [
+      -77.072767,
+      38.608299
+     ]
+    ],
+    "bbox": [
+     -77.073026,
+     38.608299,
+     -77.072767,
+     38.627134
+    ]
+   },
+   "bbox": [
+    -77.073026,
+    38.608299,
+    -77.072767,
+    38.627134
+   ]
+  },
+  {
+   "id": "09017358aac00516006bd32ec4235c0a_N",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "two-way-center-turn-lane"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "US13BU",
+      "N FRUITLAND BLVD"
+     ],
+     "direction": "northbound",
+     "description": "Active Closure @ US 13 NORTH FROM E CARROLL ST TO E MAIN ST",
+     "creation_date": "2026-12-07T14:19:07Z",
+     "update_date": "2026-12-07T14:56:33Z"
+    },
+    "beginning_cross_street": "MU415",
+    "ending_cross_street": "MU195",
+    "start_date": "2026-12-07T14:19:07Z",
+    "end_date": "2026-12-11T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -75.619636,
+      38.322043
+     ],
+     [
+      -75.596152,
+      38.363149
+     ]
+    ],
+    "bbox": [
+     -75.619636,
+     38.322043,
+     -75.596152,
+     38.363149
+    ]
+   },
+   "bbox": [
+    -75.619636,
+    38.322043,
+    -75.596152,
+    38.363149
+   ]
+  },
+  {
+   "id": "1100980775b70985006ad32ec4235c0a_SNoAdditionalInformation",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "MD528",
+      "COASTAL HWY"
+     ],
+     "direction": "southbound",
+     "description": "Active Closure @ MD 528 SOUTH BETWEEN WORCESTER ST AND S 1ST ST",
+     "creation_date": "2026-08-19T14:01:48Z",
+     "update_date": "2026-12-08T00:08:34Z"
+    },
+    "beginning_cross_street": "MU1020",
+    "ending_cross_street": "MU9015",
+    "start_date": "2026-08-19T14:01:48Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -75.089146,
+      38.328424
+     ],
+     [
+      -75.088826,
+      38.326461
+     ]
+    ],
+    "bbox": [
+     -75.089146,
+     38.326461,
+     -75.088826,
+     38.328424
+    ]
+   },
+   "bbox": [
+    -75.089146,
+    38.326461,
+    -75.088826,
+    38.328424
+   ]
+  },
+  {
+   "id": "11017e64a93a00970067d32ec4235c0a_North",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "all-lanes-open",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "open",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "related_road_events": [
+      {
+       "type": "related-work-zone",
+       "id": "11017e64a93a00970067d32ec4235c0a_South"
+      }
+     ],
+     "road_names": [
+      "US29",
+      "COLESVILLE RD"
+     ],
+     "direction": "northbound",
+     "description": "Active Closure @ US 29 NORTH/SOUTH PAST NEW HAMPSHIRE AVE",
+     "creation_date": "2025-01-28T02:12:30Z",
+     "update_date": "2026-12-08T02:07:34Z"
+    },
+    "ending_cross_street": "MD650",
+    "start_date": "2026-12-08T01:46:44Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -76.991868,
+      39.043432
+     ]
+    ]
+   }
+  },
+  {
+   "id": "11017e64a93a00970067d32ec4235c0a_South",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "all-lanes-open",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "median"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 6,
+      "status": "open",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "related_road_events": [
+      {
+       "type": "related-work-zone",
+       "id": "11017e64a93a00970067d32ec4235c0a_North"
+      }
+     ],
+     "road_names": [
+      "US29",
+      "COLESVILLE RD"
+     ],
+     "direction": "southbound",
+     "description": "Active Closure @ US 29 NORTH/SOUTH PAST NEW HAMPSHIRE AVE",
+     "creation_date": "2025-01-28T02:12:30Z",
+     "update_date": "2026-12-08T02:07:34Z"
+    },
+    "beginning_cross_street": "MD650",
+    "start_date": "2026-12-08T01:46:44Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -76.991868,
+      39.043432
+     ]
+    ]
+   }
+  },
+  {
+   "id": "180146c8e2530517006bd32ec4235c0a_SNoAdditionalInformation",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "unknown",
+    "location_method": "other",
+    "lanes": [],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "MU6020",
+      "MARTIN LUTHER KING JR BLVD"
+     ],
+     "direction": "southbound",
+     "description": "Active Closure @ MARTIN LUTHER KING BLVD JR TO WASHINGTON BLVD",
+     "creation_date": "2026-12-08T00:48:14Z",
+     "update_date": "2026-12-08T01:19:34Z"
+    },
+    "beginning_cross_street": "MU1281",
+    "start_date": "2026-12-08T00:48:14Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -76.626241,
+      39.283402
+     ]
+    ]
+   }
+  },
+  {
+   "id": "1901fc7aaf2a030e006bd32ec4235c0a_E",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 6,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "MD201",
+      "KENILWORTH AVE"
+     ],
+     "direction": "eastbound",
+     "description": "Active Closure @ MD 201 EAST AT MD 193",
+     "creation_date": "2026-12-01T02:02:10Z",
+     "update_date": "2026-12-08T01:36:44Z"
+    },
+    "beginning_cross_street": "MD193",
+    "start_date": "2026-12-08T01:36:40Z",
+    "end_date": "2026-12-23T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -76.900216,
+      38.996247
+     ]
+    ]
+   }
+  },
+  {
+   "id": "1bffa4c9b7a20499006ad32ec4235c0a_W",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "median"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "closed",
+      "type": "shoulder"
+     },
+     {
+      "order": 6,
+      "status": "open",
+      "type": "entrance-ramp"
+     },
+     {
+      "order": 7,
+      "status": "open",
+      "type": "exit-ramp"
+     },
+     {
+      "order": 8,
+      "status": "open",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "I70",
+      "EISENHOWER MEMORIAL HWY"
+     ],
+     "direction": "westbound",
+     "description": "Active Closure @ I-70 WEST FROM DOWNSVILLE PIKE TO GREENCASTLE PIKE (MM 28.0-24.0)",
+     "creation_date": "2026-09-03T16:39:41Z",
+     "update_date": "2026-12-07T21:53:34Z"
+    },
+    "beginning_cross_street": "MD632",
+    "ending_cross_street": "MD63",
+    "start_date": "2026-09-03T16:39:41Z",
+    "end_date": "2027-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -77.754197,
+      39.606587
+     ],
+     [
+      -77.809589,
+      39.630147
+     ]
+    ],
+    "bbox": [
+     -77.809589,
+     39.606587,
+     -77.754197,
+     39.630147
+    ]
+   },
+   "bbox": [
+    -77.809589,
+    39.606587,
+    -77.754197,
+    39.630147
+   ]
+  },
+  {
+   "id": "2b01f63dde450517006bd32ec4235c0a_SNoAdditionalInformation",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "median"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 3,
+      "status": "open"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 5,
+      "status": "open",
+      "type": "median"
+     },
+     {
+      "order": 6,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 7,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 8,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 9,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 10,
+      "status": "closed",
+      "type": "shoulder"
+     },
+     {
+      "order": 11,
+      "status": "open",
+      "type": "median"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "I95",
+      "J F K MEMORIAL HWY"
+     ],
+     "direction": "southbound",
+     "description": "Active Closure @ I-95 SOUTH PAST EXIT 64 I-695 BALTIMORE BELTWAY (SB) MM63.0-61.0",
+     "creation_date": "2026-12-07T23:46:21Z",
+     "update_date": "2026-12-08T02:20:25Z"
+    },
+    "start_date": "2026-12-07T23:46:21Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      -76.482168,
+      39.358748
+     ]
+    ]
+   }
+  },
+  {
+   "id": "2c008be3309c0634006ad32ec4235c0a_North",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "closed",
+      "type": "shoulder"
+     },
+     {
+      "order": 2,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "open",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "related_road_events": [
+      {
+       "type": "related-work-zone",
+       "id": "2c008be3309c0634006ad32ec4235c0a_South"
+      }
+     ],
+     "road_names": [
+      "MD650",
+      "DAMASCUS RD"
+     ],
+     "direction": "northbound",
+     "description": "Active Closure @ MD 650 NORTH/SOUTH FROM ELTON RD TO LOCKWOOD DR",
+     "creation_date": "2026-06-19T01:35:35Z",
+     "update_date": "2026-12-08T02:29:30Z"
+    },
+    "beginning_cross_street": "CO109",
+    "ending_cross_street": "CO2811",
+    "start_date": "2026-12-08T02:29:26Z",
+    "end_date": "2026-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -76.976685,
+      39.020359
+     ],
+     [
+      -76.990645,
+      39.039779
+     ]
+    ],
+    "bbox": [
+     -76.990645,
+     39.020359,
+     -76.976685,
+     39.039779
+    ]
+   },
+   "bbox": [
+    -76.990645,
+    39.020359,
+    -76.976685,
+    39.039779
+   ]
+  },
+  {
+   "id": "2d01b165e45e0517006bd32ec4235c0a_I/L",
+   "type": "Feature",
+   "properties": {
+    "is_start_position_verified": false,
+    "is_end_position_verified": false,
+    "vehicle_impact": "some-lanes-closed",
+    "location_method": "other",
+    "lanes": [
+     {
+      "order": 1,
+      "status": "open",
+      "type": "median"
+     },
+     {
+      "order": 2,
+      "status": "open",
+      "type": "shoulder"
+     },
+     {
+      "order": 3,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 4,
+      "status": "open",
+      "type": "general"
+     },
+     {
+      "order": 5,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 6,
+      "status": "closed",
+      "type": "general"
+     },
+     {
+      "order": 7,
+      "status": "closed",
+      "type": "shoulder"
+     }
+    ],
+    "core_details": {
+     "data_source_id": "11a5b4354-1926-4aee-b121-e27fc9f3c37e",
+     "event_type": "work-zone",
+     "road_names": [
+      "I695",
+      "BALTIMORE BELTWAY (INNER LOOP)"
+     ],
+     "direction": "undefined",
+     "description": "Active Closure @ I-695 INNER LOOP FROM LIBERTY RD TO NORTHWEST EXPRESSWAY (MM 16.0-17.5)",
+     "creation_date": "2026-12-08T01:33:32Z",
+     "update_date": "2026-12-08T01:54:34Z"
+    },
+    "beginning_cross_street": "MD26",
+    "ending_cross_street": "I795",
+    "start_date": "2026-12-08T01:33:32Z",
+    "end_date": "2027-12-31T05:00:00Z",
+    "is_start_date_verified": true,
+    "is_end_date_verified": false
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -76.745497,
+      39.349168
+     ],
+     [
+      -76.746133,
+      39.373813
+     ]
+    ],
+    "bbox": [
+     -76.746133,
+     39.349168,
+     -76.745497,
+     39.373813
+    ]
+   },
+   "bbox": [
+    -76.746133,
+    39.349168,
+    -76.745497,
+    39.373813
+   ]
+  }
+ ],
+ "_trim_note": "trimmed from 103 features to 16 for the fixture; full feed: https://filter.ritis.org/wzdx_v4.1/mdot.geojson"
+}

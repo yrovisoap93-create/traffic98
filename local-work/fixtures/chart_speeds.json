@@ -1,0 +1,309 @@
+{
+ "data": [
+  {
+   "commMode": "ONLINE",
+   "description": "I-495 NB/SB @ MD 190",
+   "direction": "N/A",
+   "id": "1a0008a3000300ce003ac7482f1f5daa",
+   "lastCachedDataUpdateTime": 1796698272976,
+   "lastUpdateTime": 1796698260000,
+   "lat": 38.994297,
+   "lon": -77.157486,
+   "name": "S315017",
+   "opStatus": "OK",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 94,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 274,
+     "direction": "OUTER_LOOP",
+     "speed": 72
+    },
+    {
+     "bearing": 94,
+     "direction": "INNER_LOOP",
+     "speed": 63
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "MD-295 SB at MD-197",
+   "direction": "N/A",
+   "id": "35000497002e009c0059fa30c4235c0a",
+   "lastCachedDataUpdateTime": 1796698012546,
+   "lastUpdateTime": 1796698004000,
+   "lat": 39.05668,
+   "lon": -76.83975,
+   "name": "S316020",
+   "opStatus": "OK",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 67,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 67,
+     "direction": "SOUTH",
+     "speed": 90
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "I-95 SB South of MD 175",
+   "direction": "N/A",
+   "id": "38000b93001500e7003ac7482f1f5daa",
+   "lastCachedDataUpdateTime": 1796698094556,
+   "lastUpdateTime": 1796698084000,
+   "lat": 39.173107,
+   "lon": -76.79933,
+   "name": "S713003",
+   "opStatus": "OK",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 225,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 225,
+     "direction": "SOUTH",
+     "speed": 61
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "US 29 SB @ MD 198",
+   "direction": "N/A",
+   "id": "770006c00007004f004c823033235daa",
+   "lastCachedDataUpdateTime": 1796698272976,
+   "lastUpdateTime": 1796698260000,
+   "lat": 39.11204,
+   "lon": -76.92905,
+   "name": "S315030",
+   "opStatus": "OK",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 90,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 90,
+     "direction": "SOUTH",
+     "speed": 61
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "US 13 South prior to MD 12 (L)",
+   "direction": "N/A",
+   "id": "3b010829002600300064d330c4235c0a",
+   "lastCachedDataUpdateTime": 1796698272976,
+   "lastUpdateTime": 1796698260000,
+   "lat": 38.333588,
+   "lon": -75.56924,
+   "name": "S122005",
+   "opStatus": "OK",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 37,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 217,
+     "direction": "SOUTH",
+     "speed": 69
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "US 50 East, Exit 31, AA16.31",
+   "direction": "N/A",
+   "id": "7100065500cd00960063d330c4235c0a",
+   "lastCachedDataUpdateTime": 1796698272976,
+   "lastUpdateTime": 1796698260000,
+   "lat": 39.021427,
+   "lon": -76.42086,
+   "name": "QDET-08",
+   "opStatus": "OK",
+   "owningOrg": "MDTA",
+   "rangeOnly": true,
+   "rotation": 340,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 340,
+     "direction": "EAST",
+     "speed": 65
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "US 50 prior to Bloomingdale Rd",
+   "direction": "N/A",
+   "id": "8c0005b600e500370065d330c4235c0a",
+   "lastCachedDataUpdateTime": 1796698272976,
+   "lastUpdateTime": 1796698260000,
+   "lat": 38.971935,
+   "lon": -76.12298,
+   "name": "S217006",
+   "opStatus": "OK",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 135,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 135,
+     "direction": "WEST",
+     "speed": 65535
+    },
+    {
+     "bearing": 315,
+     "direction": "EAST",
+     "speed": 69
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "I-895 NORTH BETWEEN HAMMONDS FERRY RD AND MD 295, MM 4.1",
+   "direction": "N/A",
+   "id": "37011e4100f600140057fa30c4235c0a",
+   "lastCachedDataUpdateTime": 1796698084336,
+   "lastUpdateTime": 1796698074000,
+   "lat": 39.233166,
+   "lon": -76.6564,
+   "name": "NAVTEQ:180-D8",
+   "opStatus": "OK",
+   "owningOrg": "MDTA",
+   "rangeOnly": true,
+   "rotation": 343,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 163,
+     "direction": "SOUTH",
+     "speed": 65535
+    },
+    {
+     "bearing": 343,
+     "direction": "NORTH",
+     "speed": 65535
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "I-95 PRIOR TO I-295",
+   "direction": "N/A",
+   "id": "c4001bd500f200140057fa30c4235c0a",
+   "lastCachedDataUpdateTime": 1796698114965,
+   "lastUpdateTime": 1796698110000,
+   "lat": 38.79327,
+   "lon": -77.02321,
+   "name": "NAVTEQ:160NB-D3",
+   "opStatus": "COMM_FAILURE",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 41,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 41,
+     "direction": "NORTH",
+     "speed": -1
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "I-895 NORTH PAST HARBOR TUNNEL TOLL BOOTH, MM 8.7",
+   "direction": "N/A",
+   "id": "520131100036000d0057fa30c4235c0a",
+   "lastCachedDataUpdateTime": 1796667106091,
+   "lastUpdateTime": 1796666772000,
+   "lat": 39.242126,
+   "lon": -76.57945,
+   "name": "NAVTEQ:90-D8",
+   "opStatus": "COMM_FAILURE",
+   "owningOrg": "MDTA",
+   "rangeOnly": true,
+   "rotation": 57,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 237,
+     "direction": "SOUTH",
+     "speed": -1
+    },
+    {
+     "bearing": 57,
+     "direction": "NORTH",
+     "speed": -1
+    }
+   ]
+  },
+  {
+   "commMode": "OFFLINE",
+   "description": "I-95/495 S of MD-210 SB Express Lanes",
+   "direction": "N/A",
+   "id": "f800051e008f007e0051fa30c4235c0a",
+   "lastCachedDataUpdateTime": 1796679323134,
+   "lastUpdateTime": 1796679318000,
+   "lat": 38.800644,
+   "lon": -77.004005,
+   "name": "S317011",
+   "opStatus": "COMM_FAILURE",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 216,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 216,
+     "direction": "SOUTH",
+     "speed": -1
+    }
+   ]
+  },
+  {
+   "commMode": "ONLINE",
+   "description": "I-495 OUTER LOOP BETWEEN OLD GEORGETOWN RD AND FERNWOOD RD",
+   "direction": "N/A",
+   "id": "64011f6c00f700140057fa30c4235c0a",
+   "lastCachedDataUpdateTime": 1796698114965,
+   "lastUpdateTime": 1796698110000,
+   "lat": 39.014656,
+   "lon": -77.126434,
+   "name": "NAVTEQ:186-D3",
+   "opStatus": "COMM_FAILURE",
+   "owningOrg": "SHA",
+   "rangeOnly": false,
+   "rotation": 25,
+   "speed": 0,
+   "zones": [
+    {
+     "bearing": 25,
+     "direction": "OUTER_LOOP",
+     "speed": -1
+    },
+    {
+     "bearing": 205,
+     "direction": "INNER_LOOP",
+     "speed": -1
+    }
+   ]
+  }
+ ],
+ "success": true,
+ "totalCount": 298,
+ "_units": "mph (confirmed on https://chart.maryland.gov/TrafficSpeedData/GetSpeedData: \"57 mph\", \"over 65 mph\")",
+ "_trim_note": "trimmed from 298 to 12; ALL speed fields were 0 at fetch time (~02:50 ET Sun) - evening web table shows 53-65+ mph, so 0 = no-vehicle/night reading, not a dead feed; full feed: https://chartexp1.sha.maryland.gov/CHARTExportClientService/getTSSMapDataJSON.do"
+}

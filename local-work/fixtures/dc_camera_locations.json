@@ -1,0 +1,132 @@
+{
+ "displayFieldName": "FACILITYID",
+ "fieldAliases": {
+  "STREETJUNCTIONID": "Street Junction Identifier",
+  "STREETSEGID": "Street Segment Identifier",
+  "FACILITYID": "Facility Identifier",
+  "CAMERAID": "Camera Identifier",
+  "POLEID": "Pole Identifier",
+  "CAMERATYPE": "Camera Type",
+  "OWNER": "Owner",
+  "LOCATION": "Location",
+  "MAKE": "Make",
+  "INSTALLATION_DATE": "Installation Date",
+  "OPERATION_STATUS": "Operation Status",
+  "LONGITUDE": "Longitude",
+  "LATITUDE": "Latitude",
+  "SE_ANNO_CAD_DATA": "SE_ANNO_CAD_DATA",
+  "OBJECTID": "OBJECTID",
+  "GLOBALID": "GLOBALID",
+  "CREATED": "CREATED",
+  "EDITED": "EDITED"
+ },
+ "geometryType": "esriGeometryPoint",
+ "spatialReference": {
+  "wkid": 102100,
+  "latestWkid": 3857
+ },
+ "fields": [
+  {
+   "name": "STREETJUNCTIONID",
+   "type": "esriFieldTypeInteger",
+   "alias": "Street Junction Identifier"
+  },
+  {
+   "name": "STREETSEGID",
+   "type": "esriFieldTypeInteger",
+   "alias": "Street Segment Identifier"
+  },
+  {
+   "name": "FACILITYID",
+   "type": "esriFieldTypeString",
+   "alias": "Facility Identifier",
+   "length": 20
+  },
+  {
+   "name": "CAMERAID",
+   "type": "esriFieldTypeInteger",
+   "alias": "Camera Identifier"
+  },
+  {
+   "name": "POLEID",
+   "type": "esriFieldTypeInteger",
+   "alias": "Pole Identifier"
+  },
+  {
+   "name": "CAMERATYPE",
+   "type": "esriFieldTypeString",
+   "alias": "Camera Type",
+   "length": 255
+  },
+  {
+   "name": "OWNER",
+   "type": "esriFieldTypeString",
+   "alias": "Owner",
+   "length": 50
+  },
+  {
+   "name": "LOCATION",
+   "type": "esriFieldTypeString",
+   "alias": "Location",
+   "length": 255
+  },
+  {
+   "name": "MAKE",
+   "type": "esriFieldTypeString",
+   "alias": "Make",
+   "length": 255
+  },
+  {
+   "name": "INSTALLATION_DATE",
+   "type": "esriFieldTypeDate",
+   "alias": "Installation Date",
+   "length": 8
+  },
+  {
+   "name": "OPERATION_STATUS",
+   "type": "esriFieldTypeString",
+   "alias": "Operation Status",
+   "length": 10
+  },
+  {
+   "name": "LONGITUDE",
+   "type": "esriFieldTypeDouble",
+   "alias": "Longitude"
+  },
+  {
+   "name": "LATITUDE",
+   "type": "esriFieldTypeDouble",
+   "alias": "Latitude"
+  },
+  {
+   "name": "SE_ANNO_CAD_DATA",
+   "type": "esriFieldTypeBlob",
+   "alias": "SE_ANNO_CAD_DATA"
+  },
+  {
+   "name": "OBJECTID",
+   "type": "esriFieldTypeOID",
+   "alias": "OBJECTID"
+  },
+  {
+   "name": "GLOBALID",
+   "type": "esriFieldTypeGlobalID",
+   "alias": "GLOBALID",
+   "length": 38
+  },
+  {
+   "name": "CREATED",
+   "type": "esriFieldTypeDate",
+   "alias": "CREATED",
+   "length": 8
+  },
+  {
+   "name": "EDITED",
+   "type": "esriFieldTypeDate",
+   "alias": "EDITED",
+   "length": 8
+  }
+ ],
+ "features": [],
+ "_trim_note": "DC open-data \"Traffic Camera\" asset layer (maps2.dcgis.dc.gov .../MapServer/93) returned 0 features at fetch time 2026-12-08; kept field metadata as proof. License per opendata.dc.gov: CC BY 4.0"
+}
