@@ -161,6 +161,7 @@
 <script src="https://unpkg.com/hls.js@1.5.13/dist/hls.min.js"></script>
 <script src="net.js"></script>
 <script src="osm.js"></script>
+<script src="twin.js"></script>
 <script src="data/fairfax.js"></script>
 <script>
 'use strict';
@@ -343,6 +344,7 @@ function openCam(i) {
   $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera - ' + c.name;
   $('camS').textContent = 'Connecting... (live view only - nothing is recorded)';
   if (hls) { hls.destroy(); hls = null; }
+  if (window.twinOpenCam) twinOpenCam(c);
   const v = $('camV'), credit = `MDOT SHA CHART camera, ${c.km} km away. Live view only - nothing is recorded.`;
   v.onplaying = () => { $('camS').textContent = credit; };
   if (window.Hls && Hls.isSupported()) {
@@ -359,7 +361,7 @@ function openCam(i) {
   } else v.src = c.streamUrl;
   map.flyTo({ center: [c.lon, c.lat], zoom: Math.max(map.getZoom(), 15), duration: 1200 });
 }
-function closeCam() { if (hls) { hls.destroy(); hls = null; } $('camV').removeAttribute('src'); $('camV').load(); $('cam').hidden = true; }
+function closeCam() { if (window.twinCloseCam) twinCloseCam(); if (hls) { hls.destroy(); hls = null; } $('camV').removeAttribute('src'); $('camV').load(); $('cam').hidden = true; }
 
 // ---------- road edits (design 11k: base map + list of edits, rebuilt on change) ----------
 let editMode = false, sel = null, abRun = null;
@@ -481,6 +483,7 @@ function showAB([a, b], draft) {
 }
 
 function reset() {
+  if (window.twinReset) twinReset();
   S = createNetSim(A.net, { seed: 1 });
   S.vph = +$('vph').value;
   lastDiag = -99;
@@ -492,6 +495,7 @@ function speedColor(v) {   // km/h
   return v < 8 ? '#d01010' : v < 20 ? '#f07010' : v < 35 ? '#f0d020' : '#20b040';
 }
 function carColor(c) {
+  if (c.ext) return '#00e5ff';   // a real car, tracked on camera right now
   if ($('colorBy').value === 'speed') return speedColor(c.v * MS2KMH);
   if (c.v * MS2KMH > 35 || c.root === 'none') return CAUSE_COLORS.none;
   return CAUSE_COLORS[c.root] || CAUSE_COLORS.other;
@@ -588,7 +592,7 @@ function frame(now) {
     if (running) {
       const n = Math.round((dtw * simSpeed) / S.p.dt + (S.carry || 0));
       S.carry = (dtw * simSpeed) / S.p.dt + (S.carry || 0) - n;
-      for (let i = 0; i < n; i++) { spawnTick(S, S.vph); stepNet(S); if (i % 5 === 0) sampleRoads(); }
+      for (let i = 0; i < n; i++) { spawnTick(S, S.vph); stepNet(S); if (window.twinStep) twinStep(); if (i % 5 === 0) sampleRoads(); }
     }
     drawCars();
     if (now - roadT > 1000) { roadT = now; drawRoads(); drawStatus(); if (S.t - lastDiag > 5) { lastDiag = S.t; drawDiag(); } }
@@ -687,5 +691,6 @@ for (const w of document.querySelectorAll('.window.float')) {
   });
 }
 </script>
+<script src="twinui.js"></script>
 </body>
 </html>

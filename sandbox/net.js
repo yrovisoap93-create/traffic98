@@ -356,10 +356,18 @@ function mayEnter(S, c, J) {
   return true;
 }
 
+// camera car, or handed off by the camera under 5 s ago (twin.js)
+const camFresh = (S, c) => !!c.ext || (c.freedAt !== undefined && S.t - c.freedAt < 5);
 function stepNet(S) {
   const p = S.p, dt = p.dt, net = S.net;
   const roots = [];
   for (const c of S.cars) {
+    // c.ext = a real car tracked on a camera (twin.js): position/speed come from the video, not from a driver model
+    if (c.ext) {   // it still announces where it's going, so simulated cars yield to it at the junction ahead
+      const J = junctionAhead(S, c);
+      if (J) c.claim = { node: J.node, inEdge: J.inEdge, outEdge: J.outEdge, t: S.t, go: true, inside: c.claim?.node === J.node && c.claim.inside, dist: J.dist };
+      c.acc = 0; roots.push([c, 'none', null]); continue;
+    }
     const d = nDrv(S, c);
     const lag = Math.min(Math.round(d.tau / dt), NH - 1, S.k), h = (S.k - lag) % NH;
     const myMoved = c.odo - c.ho[h], ov = c.hv[h];   // driver acts on what it saw tau ago
@@ -445,7 +453,8 @@ function stepNet(S) {
     const LD = netLeaderOf(S, c);
     // a car that just turned in from a side road still has its rear on that road, not on my path
     const fromSide = LD && c.idx === 0 && LD.L.s < LD.L.len && LD.L.route[LD.L.ri - 1] !== edgeOf(c);
-    if (LD && LD.gap < -0.05 && !fromSide) {
+    // overlaps involving a camera-tracked car are measurement noise (a detection jumps), not an engine bug
+    if (LD && LD.gap < -0.05 && !fromSide && !c.ext && !LD.L.ext) {
       S.collisions++;
       S.lastHit = { t: S.t, car: c.id, edge: edgeOf(c), s: c.s, v: c.v, leader: LD.L.id, ledge: edgeOf(LD.L), ls: LD.L.s, gap: LD.gap, idx: c.idx };
       if (c.idx > 0) { c.s = LD.L.s - LD.L.len - 0.05; c.v = Math.min(c.v, LD.L.v); }
@@ -456,8 +465,8 @@ function stepNet(S) {
   S.occ = {};
   for (const c of S.cars) {
     const e = net.edges[edgeOf(c)], prev = c.ri > 0 || c.loop ? c.route[(c.ri - 1 + c.route.length) % c.route.length] : null;
-    if (net.junctions.has(e.to) && e.len - c.s < boxOf(S, e.to) / 2 && nextEdge(c, 1)) (S.occ[e.to] ||= []).push({ id: c.id, inEdge: edgeOf(c), outEdge: nextEdge(c, 1) });
-    else if (net.junctions.has(e.from) && c.s - c.len < boxOf(S, e.from) / 2 && prev) (S.occ[e.from] ||= []).push({ id: c.id, inEdge: prev, outEdge: edgeOf(c), past: true });
+    if (net.junctions.has(e.to) && e.len - c.s < boxOf(S, e.to) / 2 && nextEdge(c, 1)) (S.occ[e.to] ||= []).push({ id: c.id, inEdge: edgeOf(c), outEdge: nextEdge(c, 1), ext: camFresh(S, c) });
+    else if (net.junctions.has(e.from) && c.s - c.len < boxOf(S, e.from) / 2 && prev) (S.occ[e.from] ||= []).push({ id: c.id, inEdge: prev, outEdge: edgeOf(c), past: true, ext: camFresh(S, c) });
     if (c.claim) {
       const inBox = (S.occ[c.claim.node] || []).some((o) => o.id === c.id);
       if (inBox) c.claim.inside = true;
@@ -466,7 +475,11 @@ function stepNet(S) {
   }
   for (const id in S.occ) {   // two crossing movements inside the same box at once = conflict (must stay 0)
     const L = S.occ[id];
-    if (L.some((a, i) => L.some((b, j) => j > i && boxClash(net, id, a, b)))) S.boxConflicts++;
+    // a clash involving a camera car (or one just handed off) means reality disagreed with the sim's own traffic:
+    // counted separately, it is not an engine fault
+    const hit = (a, b) => boxClash(net, id, a, b);
+    if (L.some((a, i) => L.some((b, j) => j > i && !a.ext && !b.ext && hit(a, b)))) S.boxConflicts++;
+    else if (L.some((a, i) => L.some((b, j) => j > i && hit(a, b)))) S.camConflicts = (S.camConflicts || 0) + 1;
   }
 
   S.k++; S.t += dt;
