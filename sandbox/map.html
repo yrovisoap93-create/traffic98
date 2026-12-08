@@ -71,6 +71,7 @@
         <label><input type="checkbox" id="vBld" checked><label for="vBld">3D buildings</label></label>
         <label><input type="checkbox" id="vTer"><label for="vTer">Terrain (hills)</label></label>
         <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
+        <label title="Public DOT / city traffic cameras worldwide (needs node serve.js)"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
       </div>
       <div class="row" style="margin-top:6px"><label for="colorBy">Color cars</label>
         <select id="colorBy"><option value="speed">by speed</option><option value="cause">by cause</option></select><span></span></div>
@@ -148,7 +149,8 @@
     <div class="title-bar-controls"><button aria-label="Close" id="cX"></button></div>
   </div>
   <div class="window-body" style="margin: 2px 3px 3px">
-    <video id="camV" muted autoplay playsinline style="width: 100%; background: #000; display: block; aspect-ratio: 4/3"></video>
+    <video id="camV" muted autoplay playsinline loop style="width: 100%; background: #000; display: block; aspect-ratio: 4/3"></video>
+    <img id="camI" alt="" hidden style="width: 100%; background: #000; display: block; aspect-ratio: 4/3; object-fit: contain">
     <p class="note" id="camS">Live view only - nothing is recorded.</p>
   </div>
 </div>
@@ -230,6 +232,24 @@ map.once('style.load', () => {
   map.on('click', 'livePts', (e) => { const p = e.features[0].properties; if (p.t === 'cam') openCam(+p.i); });
   map.on('mouseenter', 'livePts', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'livePts', () => { map.getCanvas().style.cursor = ''; });
+  // every public traffic camera we know of (worldwide, from serve.js /cams); clustered so 40k points stay fast
+  map.addImage('cam-v', camIcon('#0050c8'), { pixelRatio: 2 });   // live video
+  map.addImage('cam-i', camIcon('#507070'), { pixelRatio: 2 });   // still image (refreshes)
+  map.addSource('cams', { type: 'geojson', data: FC([]), cluster: true, clusterRadius: 38, clusterMaxZoom: 11 });
+  map.addLayer({ id: 'camClu', type: 'circle', source: 'cams', filter: ['has', 'point_count'],
+    paint: { 'circle-color': '#c0c0c0', 'circle-stroke-color': '#000080', 'circle-stroke-width': 2,
+      'circle-radius': ['step', ['get', 'point_count'], 11, 50, 14, 500, 18, 5000, 23] } });
+  map.addLayer({ id: 'camCluN', type: 'symbol', source: 'cams', filter: ['has', 'point_count'],
+    layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-allow-overlap': true } });
+  map.addLayer({ id: 'camPt', type: 'symbol', source: 'cams', filter: ['!', ['has', 'point_count']],
+    layout: { 'icon-image': ['case', ['==', ['get', 'k'], 2], 'cam-v', 'cam-i'], 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.7, 15, 1.1] } });
+  map.on('click', 'camClu', (e) => map.easeTo({ center: e.features[0].geometry.coordinates, zoom: map.getZoom() + 2.5 }));
+  map.on('click', 'camPt', (e) => openCamAt(+e.features[0].properties.i));
+  for (const l of ['camClu', 'camPt']) {
+    map.on('mouseenter', l, () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; });
+  }
+  loadAllCams();
   map.addSource('jn', { type: 'geojson', data: FC([]) });
   map.addLayer({ id: 'jn', type: 'circle', source: 'jn', layout: { visibility: 'none' },
     paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 19, 12], 'circle-color': ['case', ['get', 'sig'], '#ffff80', '#ffffff'],
@@ -349,29 +369,78 @@ async function loadLive() {
   $('lSrc').textContent = `Source: ${o.source}. Fetched ${new Date(o.fetched).toLocaleTimeString()}. Maryland only - Virginia/DC feeds need a signup (see local-work/sources.md).`;
   $('lApply').disabled = !nClose;
 }
-function openCam(i) {
+function openCam(i) {   // one of the 'Live data' cameras near the area (Maryland CHART)
   const c = L && L.cameras[i]; if (!c) return;
+  showCam({ ...c, credit: `MDOT SHA CHART camera, ${c.km} km away.` });
+}
+// c: { name, streamUrl (HLS .m3u8 or .mp4) | null, img (still) | null, lon, lat, credit }
+let camTimer = null;
+function showCam(c) {
   $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera - ' + c.name;
   $('camS').textContent = 'Connecting... (live view only - nothing is recorded)';
   if (hls) { hls.destroy(); hls = null; }
-  if (window.twinOpenCam) twinOpenCam(c);
-  const v = $('camV'), credit = `MDOT SHA CHART camera, ${c.km} km away. Live view only - nothing is recorded.`;
-  v.onplaying = () => { $('camS').textContent = credit; };
-  if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ maxBufferLength: 10 });
-    let tries = 0;
-    hls.on(Hls.Events.ERROR, (_, d) => {
-      if (!d.fatal) return;
-      // the feed can say "OK" while the video itself is broken: try to recover once, then say so
-      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && tries++ < 1) return hls.recoverMediaError();
-      $('camS').textContent = `This camera's stream is broken right now (${d.details}). Try another one in the list.`;
-      hls.destroy(); hls = null;
-    });
-    hls.loadSource(c.streamUrl); hls.attachMedia(v);
-  } else v.src = c.streamUrl;
+  clearInterval(camTimer); camTimer = null;
+  const v = $('camV'), im = $('camI'), credit = c.credit + ' Live view only - nothing is recorded.';
+  const still = () => {   // agencies that only publish a snapshot: show it and refetch it every 30 s
+    v.hidden = true; im.hidden = false; v.removeAttribute('src');
+    const load = () => { im.src = c.img + (c.img.includes('?') ? '&' : '?') + '_=' + Date.now(); };
+    im.onload = () => { $('camS').textContent = credit + ' Still image, refreshes every 30 s.'; };
+    im.onerror = () => { $('camS').textContent = "This camera's image isn't available right now. Try another one."; };
+    load(); camTimer = setInterval(load, 30e3);
+  };
+  if (!c.streamUrl) { if (c.img) still(); else { im.hidden = true; im.removeAttribute('src'); $('camS').textContent = 'This camera publishes no picture right now (offline or video-only for logged-in users).'; } }
+  else {
+    v.hidden = false; im.hidden = true; im.removeAttribute('src');
+    if (window.twinOpenCam) twinOpenCam(c);
+    v.onplaying = () => { $('camS').textContent = credit; };
+    const broken = (why) => { if (c.img) still(); else $('camS').textContent = `This camera's stream is broken right now (${why}). Try another one.`; };
+    if (/\.m3u8/.test(c.streamUrl) && window.Hls && Hls.isSupported()) {
+      hls = new Hls({ maxBufferLength: 10 });
+      let tries = 0;
+      hls.on(Hls.Events.ERROR, (_, d) => {
+        if (!d.fatal) return;
+        // the feed can say "OK" while the video itself is broken: try to recover once, then fall back to the still
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR && tries++ < 1) return hls.recoverMediaError();
+        hls.destroy(); hls = null; broken(d.details);
+      });
+      hls.loadSource(c.streamUrl); hls.attachMedia(v);
+    } else { v.onerror = () => broken('video error'); v.src = c.streamUrl; }
+  }
   map.flyTo({ center: [c.lon, c.lat], zoom: Math.max(map.getZoom(), 15), duration: 1200 });
 }
-function closeCam() { if (window.twinCloseCam) twinCloseCam(); if (hls) { hls.destroy(); hls = null; } $('camV').removeAttribute('src'); $('camV').load(); $('cam').hidden = true; }
+// ---------- worldwide camera layer (serve.js /cams; positions only, details fetched on click) ----------
+let CAMV = null;
+function camIcon(col) {   // 32x32 @2x: a little camera on a Win98 button face
+  const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d');
+  g.fillStyle = '#c0c0c0'; g.fillRect(1, 5, 30, 22);
+  g.fillStyle = '#fff'; g.fillRect(1, 5, 30, 2); g.fillRect(1, 5, 2, 22);
+  g.fillStyle = '#000'; g.fillRect(1, 25, 30, 2); g.fillRect(29, 5, 2, 22);
+  g.fillStyle = col; g.fillRect(6, 11, 14, 10); g.beginPath(); g.moveTo(20, 16); g.lineTo(26, 11); g.lineTo(26, 21); g.fill();
+  g.fillStyle = '#fff'; g.fillRect(9, 13, 3, 3);
+  return g.getImageData(0, 0, 32, 32);
+}
+async function loadAllCams() {
+  if (location.protocol === 'file:') return;
+  try {
+    const r = await fetch('cams'); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const o = await r.json(); CAMV = o.v;
+    map.getSource('cams').setData(FC(o.pts.map(([lo, la, k], i) => ({ type: 'Feature', properties: { i, k }, geometry: { type: 'Point', coordinates: [lo, la] } }))));
+    const bad = Object.keys(o.errors);
+    console.log(`traffic cams: ${o.pts.length} from ${Object.keys(o.counts).length} sources` + (bad.length ? `; failed: ${bad.join(', ')}` : ''));
+  } catch (e) { console.warn('traffic cams unavailable:', e.message); }
+}
+async function openCamAt(i) {
+  $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera'; $('camS').textContent = 'Looking up camera...';
+  try {
+    const r = await fetch(`cam?v=${CAMV}&i=${i}`);
+    if (r.status === 409) { await loadAllCams(); $('camS').textContent = 'The camera list was just refreshed - click the camera again.'; return; }
+    if (!r.ok) throw new Error(await r.text());
+    const c = await r.json();
+    showCam({ name: c.n || c.src + ' camera', streamUrl: c.v, img: c.im, lon: c.lo, lat: c.la, credit: `Source: ${c.src}.` });
+  } catch (e) { $('camS').textContent = 'Could not load this camera: ' + e.message; }
+}
+function closeCam() { if (window.twinCloseCam) twinCloseCam(); if (hls) { hls.destroy(); hls = null; } clearInterval(camTimer); $('camI').removeAttribute('src');
+  $('camV').removeAttribute('src'); $('camV').load(); $('cam').hidden = true; }
 
 // ---------- road edits (design 11k: base map + list of edits, rebuilt on change) ----------
 let editMode = false, sel = null, abRun = null;
@@ -625,6 +694,7 @@ const vphOut = () => { const v = Math.round(+$('vph').value * (A ? A.scale : 1))
 $('vph').oninput = vphOut; vphOut();
 $('colorBy').onchange = drawLegend; drawLegend();
 $('vAerial').onchange = () => { for (const l of ['world', 'aerial']) map.setLayoutProperty(l, 'visibility', $('vAerial').checked ? 'visible' : 'none'); };
+$('vCams').onchange = () => { for (const l of ['camClu', 'camCluN', 'camPt']) map.setLayoutProperty(l, 'visibility', $('vCams').checked ? 'visible' : 'none'); };
 $('vBld').onchange = () => map.setLayoutProperty('bld', 'visibility', $('vBld').checked ? 'visible' : 'none');
 $('vTer').onchange = () => map.setTerrain($('vTer').checked ? { source: 'dem', exaggeration: 1.0 } : null);
 $('minCtl').onclick = () => { $('ctlBody').hidden = !$('ctlBody').hidden; };

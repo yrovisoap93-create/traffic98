@@ -3,11 +3,13 @@
 // Only the fixed list below is fetched (public, no signup, no key); results cached 60 s; nothing stored on disk.
 // Also /osm: OpenStreetMap roads (+ buildings) for a box, raced across Overpass mirrors and kept in data/osmcache
 // (OSM data is ODbL, fine to keep a local copy) so loading the same place again is instant.
+// Also /cams + /cam: traffic camera positions from public DOT feeds worldwide (see cams.js).
 // Run:  node serve.js   then open http://localhost:8098/map.html
 const http = require('http'), fs = require('fs'), path = require('path');
 const NZ = require('../local-work/normalize.js');
 const { osmQuery } = require('./osm.js');
 const crypto = require('crypto');
+const CAMS = require('./cams.js');
 
 const PORT = +process.env.PORT || 8098, ROOT = __dirname;
 const CHART = 'https://chartexp1.sha.maryland.gov/CHARTExportClientService/';
@@ -86,6 +88,19 @@ http.createServer(async (req, res) => {
       if (bbox.length !== 4 || bbox.some(isNaN)) { res.writeHead(400); return res.end('bbox=s,w,n,e'); }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(await live(bbox)));
+    }
+    if (u.pathname === '/cams') {   // every camera as [lon, lat, kind] (kind 2 = live video, 1 = still image); ~1 MB
+      const m = await CAMS.allCams();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ v: m.t, counts: m.counts, errors: m.errors,
+        pts: m.cams.map((c) => [+c.lo.toFixed(5), +c.la.toFixed(5), c.v ? 2 : 1]) }));
+    }
+    if (u.pathname === '/cam') {    // one camera's details, by its index in the /cams list of version v
+      const m = await CAMS.allCams(), c = +u.searchParams.get('v') === m.t && m.cams[+u.searchParams.get('i')];
+      if (!c) { res.writeHead(409); return res.end('camera list changed, reload the page'); }
+      const d = c.id.startsWith('511:') ? { ...c, ...(await CAMS.camDetail(c.id)) } : c;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(d));
     }
     if (u.pathname === '/osm') {
       const bbox = (u.searchParams.get('bbox') || '').split(',').map(Number);

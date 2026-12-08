@@ -260,6 +260,6 @@ const twLayers = () => {
   map.addLayer({ id: 'twPts', type: 'circle', source: 'twPts',
     paint: { 'circle-radius': 6, 'circle-color': '#ffff00', 'circle-stroke-color': '#000', 'circle-stroke-width': 2, 'circle-pitch-alignment': 'map' } });
 };
-if (map.loaded() && map.isStyleLoaded()) twLayers(); else map.on('load', twLayers);
+mapReady.then(twLayers);   // same moment map.html adds its own layers (not 'load', which waits for every aerial tile)
 setInterval(twinStatus, 1000);
 (function loop() { if (tw.cam) { drawProj(); drawOverlay(); } requestAnimationFrame(loop); })();
