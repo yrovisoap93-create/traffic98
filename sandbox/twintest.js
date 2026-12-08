@@ -47,7 +47,9 @@ while (ST.t < 900) {
   if (ST.k % 2 === 0) {   // camera runs at 5 fps
     const dets = [];
     for (const c of ST.cars) {
-      const p = N.edgePoint(net.edges[c.route[c.ri]], Math.max(0, c.s - c.len / 2));
+      // the camera sees each car at its lane position, not on the drawn center line
+      const p = N.edgePoint(net.edges[c.route[c.ri]], Math.max(0, c.s - c.len / 2)), lo = N.laneOffset(net, c.route[c.ri], c.lane);
+      p.x += Math.sin(p.th) * lo; p.y -= Math.cos(p.th) * lo;
       if (!W.inView(trueView, p.x, p.y)) continue;
       passed.add(c.id);
       if (rnd() < 0.1) { missed++; continue; }   // detector misses a car now and then

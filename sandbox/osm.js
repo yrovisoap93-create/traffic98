@@ -55,6 +55,11 @@ function osmToBase(osm, bbox) {
     const level = t.layer ? parseInt(t.layer, 10) || 0 : t.bridge && t.bridge !== 'no' ? 1 : t.tunnel && t.tunnel !== 'no' ? -1 : 0;
     const props = { rank: OSM_CLASS[cls][0], vmax: osmSpeed(t.maxspeed, cls), name: t.name || t.ref || cls, cls, level,
       lanes: +t.lanes || null, way: r.way.id };
+    // lanes per direction: lanes:forward/backward if tagged, else lanes (a two-way road's total split in half, an odd
+    // middle lane = center turn lane), else a class default (estimated, flagged nlEst)
+    const lt = +t.lanes || 0, two = fwd && back, est = !lt && !+t['lanes:forward'] && !+t['lanes:backward'];
+    const dir = (tag) => Math.min(6, +t[tag] || (lt ? (two ? Math.max(1, Math.floor(lt / 2)) : lt) : osmDefLanes(cls)));
+    const nlF = dir('lanes:forward'), nlB = dir('lanes:backward');
     let start = 0;
     for (let i = 1; i < r.ids.length; i++) {
       if (i < r.ids.length - 1 && use[r.ids[i]] < 2) continue;
@@ -64,8 +69,8 @@ function osmToBase(osm, bbox) {
       if (pts.length > 1 && a !== b) {
         nodes[a] = { x: pt[ids[0]][0], y: pt[ids[0]][1] }; nodes[b] = { x: pt[ids[ids.length - 1]][0], y: pt[ids[ids.length - 1]][1] };
         const id = `${r.way.id}.${start + r.off}`;
-        if (fwd) edges.push({ id: id + 'f', from: a, to: b, pts, ...props });
-        if (back) edges.push({ id: id + 'r', from: b, to: a, pts: pts.slice().reverse(), ...props });
+        if (fwd) edges.push({ id: id + 'f', from: a, to: b, pts, ...props, nl: nlF, nlEst: est });
+        if (back) edges.push({ id: id + 'r', from: b, to: a, pts: pts.slice().reverse(), ...props, nl: nlB, nlEst: est });
       }
       start = i;
     }
@@ -80,6 +85,8 @@ function osmToBase(osm, bbox) {
 // half its paved width + ~2.5 m setback, plus the spread of merged junction points. Width comes from the lanes tag,
 // else a per-class default (3.3 m/lane). Capped so short blocks between junctions still leave room to queue.
 const LANE_W = 3.3, STOP_SETBACK = 2.5, DEF_LANES = { 1: 2, 2: 2, 3: 4, 4: 4, 5: 6 };   // total, both directions
+// untagged road: lanes per direction by class (ramps 1, freeway 3, primary/secondary 2, the rest 1). UNVERIFIED defaults
+function osmDefLanes(cls) { return /_link$/.test(cls) ? 1 : Math.max(1, (DEF_LANES[OSM_CLASS[cls][0]] || 2) / 2); }
 function junctionBoxes(nodes, edges) {
   const key = (e) => e.id.slice(0, -1), twoWay = new Set(), byKey = {};
   for (const e of edges) { if (byKey[key(e)]) twoWay.add(key(e)); byKey[key(e)] = e; }
@@ -226,11 +233,13 @@ function spawnTick(S, vph, maxCars = 600, inside = 0) {
     while ((x -= S.entries[k].w) > 0) k++;
     const route = osmRoute(S.net, S.entries[k].id, S.drng);
     if (!route) continue;
-    const c = addCar(S, route, 0, 0, 0, false);
-    const arr = (S.on[route[0]] ||= []);   // s = 0 sorts last: append instead of re-sorting every road
+    const c = addCar(S, route, 0, 0, 0, false), nl = S.net.edges[route[0]].nl || 1;
+    if (nl > 1) c.lane = Math.floor(S.drng() * nl);
+    const arr = (S.on[laneKey(route[0], c.lane)] ||= []);   // s = 0 sorts last: append instead of re-sorting every road
     c.idx = arr.length; arr.push(c);
     const LD = netLeaderOf(S, c);
-    if (LD && LD.gap < 20) { S.cars.pop(); arr.pop(); continue; }   // entry backed up: this car never shows up
+    const FB = behindInLane(S, route[0], c.lane, -c.len);   // a car arriving from behind in that lane
+    if ((LD && LD.gap < 20) || (FB && FB.gap < Math.max(20, 2 * FB.F.v))) { S.cars.pop(); arr.pop(); continue; }   // no room: this car never shows up
     c.v = (LD && LD.gap < 60 ? 0.3 : 0.8) * (S.net.edges[route[0]].vmax || S.p.vmax);
     c.hv.fill(c.v);
   }
@@ -250,7 +259,8 @@ function spawnInside(S) {
   const clear = (n) => (net.junctions.has(n) ? (net.nodes[n].box || S.p.box) / 2 : 0);
   const lo = clear(e.from) + S.p.len + 2, hi = e.len - clear(e.to) - 30;   // room to see the junction ahead
   if (hi <= lo) return null;
-  const s = lo + S.irng() * (hi - lo), arr = (S.on[e.id] ||= []);
+  const lane = (e.nl || 1) > 1 ? Math.floor(S.irng() * e.nl) : 0;
+  const s = lo + S.irng() * (hi - lo), arr = (S.on[laneKey(e.id, lane)] ||= []);
   let at = arr.findIndex((o) => o.s < s);   // arr runs front -> back
   if (at < 0) at = arr.length;
   const ahead = arr[at - 1], behind = arr[at];
@@ -259,6 +269,7 @@ function spawnInside(S) {
   if (!route) return null;
   const v = (ahead && ahead.s - s < 60 ? 0.3 : 0.7) * (e.vmax || S.p.vmax);
   const c = addCar(S, route, 0, s, v, false);
+  c.lane = lane;
   arr.splice(at, 0, c);
   for (let i = at; i < arr.length; i++) arr[i].idx = i;
   return c;
@@ -276,6 +287,6 @@ function fillRoads(S, vph, maxCars = 600) {
 if (typeof module !== 'undefined') {
   // node: pull net.js helpers into scope
   const N = require('./net.js');
-  Object.assign(globalThis, { createNetSim: N.createNetSim, stepNet: N.stepNet, turnAngle: N.turnAngle, nRng: N.nRng, addCar: N.addCar, sortEdges: N.sortEdges, netLeaderOf: N.netLeaderOf });
+  Object.assign(globalThis, { createNetSim: N.createNetSim, stepNet: N.stepNet, turnAngle: N.turnAngle, nRng: N.nRng, addCar: N.addCar, sortEdges: N.sortEdges, netLeaderOf: N.netLeaderOf, laneKey: N.laneKey, behindInLane: N.behindInLane });
   module.exports = { runScenario, OSM_CLASS, osmQuery, osmToBase, osmLonLat, osmRoute, osmEntries, spawnTick, spawnInside, fillRoads };
 }

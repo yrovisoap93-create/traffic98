@@ -105,4 +105,68 @@ const pj = runNet(ringNet, ['ring'], 50, 600), ptop = N.topBlame(pj)[0];
 console.log(`blame  : dense ring top cause "${ptop.why}" ${(ptop.share * 100).toFixed(0)}%`);
 assert(ptop.why.startsWith('car-following'), 'a jam with no fixed cause is blamed on car-following (phantom jam)');
 
+// ---------- multi-lane (lanes per direction, MOBIL lane changes, lane use at junctions) ----------
+// Passing: one slow driver on a ring. Two lanes: the others go around it. One lane (control): everyone is stuck behind.
+function slowRing(nl, seed = 1) {
+  const net = N.buildNet(N.ringBase(1000), nl > 1 ? [{ op: 'set', edge: 'ring', key: 'nl', value: nl }] : []);
+  const S = N.createNetSim(net, { seed }); N.placeEven(S, ['ring'], 20);
+  S.cars[0].z[0] = -4;   // desired speed factor clamps to 0.5
+  while (S.t < 600) N.stepNet(S);
+  return S;
+}
+const odo = (S) => S.cars.slice(1).reduce((s, c) => s + c.odo, 0) / (S.cars.length - 1);
+const r1 = slowRing(1), r2 = slowRing(2), r2b = slowRing(2);
+console.log(`lanes  : slow car on a ring: 1 lane ${odo(r1).toFixed(0)} m, 2 lanes ${odo(r2).toFixed(0)} m driven by the others, ${r2.laneChanges} lane changes, collisions ${r2.collisions}`);
+assert.strictEqual(r1.laneChanges, 0, 'one lane: nowhere to change to');
+assert(r2.laneChanges > 10 && odo(r2) > 1.3 * odo(r1), 'two lanes: faster drivers pass the slow one');
+assert.strictEqual(r2.collisions, 0, 'lane changes never cause a collision');
+assert(r2.cars.every((c, i) => c.odo === r2b.cars[i].odo && c.lane === r2b.cars[i].lane), 'multi-lane runs are deterministic');
+
+// feeder: cars arrive at `vph` on entry edges, random lane, only if the lane start is clear
+function feed(S, entries, vph, rng) {
+  S.spawnAcc += (vph / 3600) * S.p.dt;
+  while (S.spawnAcc >= 1) {
+    S.spawnAcc -= 1;
+    const route = entries[Math.floor(rng() * entries.length)], e = S.net.edges[route[0]], l = Math.floor(rng() * (e.nl || 1));
+    const q = S.on[N.laneKey(route[0], l)], tail = q && q[q.length - 1];
+    if (tail && tail.s - tail.len < 15) continue;
+    const c = N.addCar(S, route, 0, 0, 8, false); c.lane = l; N.sortEdges(S);
+  }
+}
+// Lane drop between junctions: 2 lanes -> 1. The inner lane merges before the end; nothing crosses in a lane that ended.
+{
+  const net = N.buildNet({ nodes: { a: { x: 0, y: 0 }, m: { x: 400, y: 0 }, b: { x: 800, y: 0 } },
+    edges: [{ id: 'A', from: 'a', to: 'm', pts: [[0, 0], [400, 0]], nl: 2 }, { id: 'B', from: 'm', to: 'b', pts: [[400, 0], [800, 0]] }] });
+  const S = N.createNetSim(net, { seed: 2 }), rng = N.nRng(99);
+  while (S.t < 900) { feed(S, [['A', 'B']], 1400, rng); N.stepNet(S); }
+  console.log(`lanes  : lane drop 2->1 at 1400 veh/h: ${S.done} through in 15 min (${(S.done / 0.25).toFixed(0)} veh/h), ${S.laneChanges} merges, wrong-lane ${S.wrongLane}, collisions ${S.collisions}`);
+  assert.strictEqual(S.collisions, 0, 'lane drop: no collisions');
+  assert.strictEqual(S.wrongLane, 0, 'lane drop: every car merged before its lane ended');
+  assert(S.done / 0.25 > 1000, 'lane drop: the remaining lane still carries the traffic');
+}
+// Cross junction, 2-lane main road, 1-lane side road: left turns from the inner lane, rights from the curb lane,
+// with and without a signal. No collisions/box conflicts, no wrong-lane turns, traffic gets through.
+{
+  const P = { c: [0, 0], W: [-300, 0], E: [300, 0], Nn: [0, 300], Sn: [0, -300] }, nodes = {}, edges = [];
+  for (const k in P) nodes[k] = { x: P[k][0], y: P[k][1] };
+  for (const k of ['W', 'E', 'Nn', 'Sn']) {
+    const main = k === 'W' || k === 'E', o = { nl: main ? 2 : 1, rank: main ? 3 : 1 };
+    edges.push({ id: k + 'i', from: k, to: 'c', pts: [P[k], P.c], ...o }, { id: k + 'o', from: 'c', to: k, pts: [P.c, P[k]], ...o });
+  }
+  const arms = ['W', 'E', 'Nn', 'Sn'], routes = [];
+  for (const a of arms) for (const b of arms) if (a !== b) routes.push([a + 'i', b + 'o']);
+  for (const sig of [false, true]) {
+    const net = N.buildNet({ nodes, edges, signals: sig ? [{ id: 'c', x: 0, y: 0 }] : [] });
+    const S = N.createNetSim(net, { seed: 3, box: 16 }), rng = N.nRng(7);
+    let lefts = 0;
+    const turnsLeft = (r) => N.turnAngle(net, r[0], r[1]) > 0.5;
+    while (S.t < 900) { feed(S, routes, 1100, rng); N.stepNet(S); }
+    for (const r of routes) if (turnsLeft(r)) lefts++;
+    console.log(`lanes  : cross ${sig ? 'signal' : 'priority'}: ${S.done} trips, ${S.laneChanges} lane changes, wrong-lane ${S.wrongLane}, collisions ${S.collisions}, box conflicts ${S.boxConflicts}, ${S.cars.length} still on road`);
+    assert.strictEqual(S.collisions + S.boxConflicts, 0, 'cross: no collisions / box conflicts');
+    assert.strictEqual(S.wrongLane, 0, 'cross: lefts from the inner lane, rights from the curb lane');
+    assert(S.done > 150 && lefts === 4, 'cross: traffic gets through');
+  }
+}
+
 console.log('ALL PASS');

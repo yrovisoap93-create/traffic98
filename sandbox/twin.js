@@ -121,7 +121,8 @@ function snapToRoad(net, x, y, head, maxD = 12, right = true) {
         if ((side > 0) === right && Math.abs(side) / Math.sqrt(L2) > 0.5) pen = 6;
       }
       const sc = d + pen;
-      if (!best || sc < best.sc) best = { sc, edge: e.id, s: e.cum[i] + f * Math.sqrt(L2), dist: d, th };
+      // lat = signed offset right of the drawn line (picks the lane the camera sees the car in)
+      if (!best || sc < best.sc) best = { sc, edge: e.id, s: e.cum[i] + f * Math.sqrt(L2), dist: d, th, lat: -(dx * (y - ay) - dy * (x - ax)) / Math.sqrt(L2) };
     }
   }
   return best;
@@ -148,7 +149,8 @@ function twinSync(W, t) {
     if (!c) continue;
     delete W.cars[tr.id];
     const p = trackAt(tr, tr.seen), ahead = { x: p.x + tr.vx * 1.5, y: p.y + tr.vy * 1.5 };
-    const leaving = Math.hypot(tr.vx, tr.vy) > 1.5 && (!inView(view, ahead.x, ahead.y) || !inView(view, p.x, p.y, 40));
+    // last seen near the frame edge = it left (a queue can crawl out at any speed); deep inside the view = false track
+    const leaving = !inView(view, p.x, p.y, 40) || (Math.hypot(tr.vx, tr.vy) > 1.5 && !inView(view, ahead.x, ahead.y));
     if (leaving && S.cars.includes(c)) { release(W, c); dirty = true; } else if (S.cars.includes(c)) { drop(c); W.stats.dropped++; }
   }
   // 2. live tracks: create or move their sim car; a track outside the view releases its car
@@ -168,13 +170,13 @@ function twinSync(W, t) {
     if (!c) {
       const route = osmRoute(net, sn.edge, W.rng) || [sn.edge];
       c = addCar(S, route, 0, sFront, v, false);
-      c.ext = true; c.track = tr.id; c.hv.fill(v);
+      c.ext = true; c.track = tr.id; c.hv.fill(v); c.lane = laneAt(net, sn.edge, sn.lat);
       W.cars[tr.id] = c; W.stats.made++; dirty = true;
     } else {
       const k = c.route.indexOf(sn.edge, c.ri);
       if (k >= 0) c.ri = k;
       else { c.route = osmRoute(net, sn.edge, W.rng) || [sn.edge]; c.ri = 0; }
-      c.s = sFront; c.v = v; dirty = true;
+      c.s = sFront; c.v = v; c.lane = laneAt(net, sn.edge, sn.lat); dirty = true;
     }
   }
   // 3. simulated cars driving into the camera's view are absorbed: the camera now says what is there
@@ -196,7 +198,7 @@ function release(W, c) {
     else c.v = Math.min(c.v, LD.L.v);
     sortEdges(S);
   }
-  const back = S.on[c.route[c.ri]][c.idx + 1];
+  const back = S.on[laneKey(c.route[c.ri], c.lane)][c.idx + 1];
   if (back && c.s - c.len - back.s < 0.3 && !back.ext) {   // no room: the camera car wins, the sim car behind goes
     S.cars = S.cars.filter((k) => k !== back); sortEdges(S); W.stats.absorbed++;
   }
@@ -208,6 +210,6 @@ function twinStop(W) { for (const id in W.cars) if (W.S.cars.includes(W.cars[id]
 
 if (typeof module !== 'undefined') {
   const N = require('./net.js'), O = require('./osm.js');
-  Object.assign(globalThis, { nRng: N.nRng, addCar: N.addCar, sortEdges: N.sortEdges, netLeaderOf: N.netLeaderOf, edgePoint: N.edgePoint, osmRoute: O.osmRoute });
+  Object.assign(globalThis, { nRng: N.nRng, addCar: N.addCar, sortEdges: N.sortEdges, netLeaderOf: N.netLeaderOf, edgePoint: N.edgePoint, osmRoute: O.osmRoute, laneKey: N.laneKey, laneAt: N.laneAt });
   module.exports = { fitHomography, applyH, twInv, createTracker, trackerUpdate, trackAt, snapToRoad, inView, createTwin, twinSync, twinStop };
 }
