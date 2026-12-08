@@ -95,7 +95,8 @@ const fs = require('fs'), N = require('../../sandbox/net.js'), O = require('../.
 const base = O.osmToBase(JSON.parse(fs.readFileSync('../../sandbox/data/raw.json','utf8')), [38.8420,-77.3130,38.8500,-77.2995]);
 const net = N.buildNet(base);
 // net.list = directed roads: { id, name, from, to, pts:[{x,y}] in local meters, len }
-// base.proj converts lat/lon <-> local meters; look in osm.js for the function names (osmLonLat is the inverse)
+// base.proj = {lat0, lon0, kx, ky}:  x = (lon - lon0) * kx,  y = (lat - lat0) * ky   (meters; inverse is
+// osmLonLat in osm.js line ~166 — it may not be exported, so just use these two formulas)
 ```
 Write `matchRecord(net, proj, rec) -> { edge, dist, angleDiff } | null`:
 - convert rec lat/lon to local x/y
