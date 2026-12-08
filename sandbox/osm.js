@@ -58,7 +58,7 @@ function osmToBase(osm, bbox) {
     // lanes per direction: lanes:forward/backward if tagged, else lanes (a two-way road's total split in half, an odd
     // middle lane = center turn lane), else a class default (estimated, flagged nlEst)
     const lt = +t.lanes || 0, two = fwd && back, est = !lt && !+t['lanes:forward'] && !+t['lanes:backward'];
-    const dir = (tag) => Math.min(6, +t[tag] || (lt ? (two ? Math.max(1, Math.floor(lt / 2)) : lt) : osmDefLanes(cls)));
+    const dir = (tag) => Math.min(MAX_LANES, +t[tag] || (lt ? (two ? Math.max(1, Math.floor(lt / 2)) : lt) : osmDefLanes(cls)));
     const nlF = dir('lanes:forward'), nlB = dir('lanes:backward');
     let start = 0;
     for (let i = 1; i < r.ids.length; i++) {
@@ -84,6 +84,13 @@ function osmToBase(osm, bbox) {
 // curb plus a crosswalk. So the conflict box (= stop bar to stop bar) is sized from the widest road meeting there:
 // half its paved width + ~2.5 m setback, plus the spread of merged junction points. Width comes from the lanes tag,
 // else a per-class default (3.3 m/lane). Capped so short blocks between junctions still leave room to queue.
+// widest road per direction we model (LA's I-405 has 7-lane stretches each way; Houston's Katy Fwy mainline up to 6 + HOV)
+const MAX_LANES = 8;
+// Rush-hour flow one lane of each road class carries, veh/h/lane (rank -> flow). Demand is sized from lanes x this, so a
+// 5-lane freeway gets ~5x a 1-lane ramp and ~25x a side street. UNVERIFIED round numbers: freeway lanes run ~1,600-2,000
+// at capacity (HCM), arterials are held near half that by their signals, local streets carry a few dozen.
+const PER_LANE = { 5: 1700, 4: 700, 3: 450, 2: 250, 1: 60 };
+const laneFlow = (e) => (e.nl || 1) * (PER_LANE[e.rank] || 60);
 const LANE_W = 3.3, STOP_SETBACK = 2.5, DEF_LANES = { 1: 2, 2: 2, 3: 4, 4: 4, 5: 6 };   // total, both directions
 // untagged road: lanes per direction by class (ramps 1, freeway 3, primary/secondary 2, the rest 1). UNVERIFIED defaults
 function osmDefLanes(cls) { return /_link$/.test(cls) ? 1 : Math.max(1, (DEF_LANES[OSM_CLASS[cls][0]] || 2) / 2); }
@@ -211,8 +218,10 @@ function osmEntries(net) {
   // a car must appear with room to see and negotiate the first junction, never inside its box
   const room = (e) => !net.junctions.has(e.to) || e.len > (net.nodes[e.to].box || 8) / 2 + 25;
   // a dead end made by a road closure is not a map edge: no cars appear there
-  return net.list.filter((e) => net.deg[e.from] <= 1 && !net.closedAt.has(e.from) && room(e)).map((e) => ({ id: e.id, w: e.rank * e.rank }));
+  return net.list.filter((e) => net.deg[e.from] <= 1 && !net.closedAt.has(e.from) && room(e)).map((e) => ({ id: e.id, w: laneFlow(e) }));
 }
+// rush-hour veh/h coming in at the map edges: what a "100% traffic" setting means for this area
+function osmDemand(net) { return osmEntries(net).reduce((a, b) => a + b.w, 0); }
 
 // spawn cars at `vph` vehicles/hour spread over the entries (Poisson-ish, deterministic per seed).
 // inside = share of those trips that start inside the map (a driveway, a parking lot) instead of at its edge:
@@ -248,8 +257,8 @@ function spawnTick(S, vph, maxCars = 600, inside = 0) {
 // one trip starting partway along a road inside the map, clear of junction boxes and other cars
 function spawnInside(S) {
   const net = S.net;
-  if (!S.inner) {   // candidate roads, weighted by length x size (big roads carry more)
-    S.inner = net.list.filter((e) => e.len > 60 && net.deg[e.from] > 1).map((e) => ({ id: e.id, w: e.len * (e.rank || 1) }));
+  if (!S.inner) {   // candidate roads, weighted by length x lanes x class flow (a 5-lane freeway carries far more than a 1-lane street)
+    S.inner = net.list.filter((e) => e.len > 60 && net.deg[e.from] > 1).map((e) => ({ id: e.id, w: e.len * laneFlow(e) }));
     S.innerW = S.inner.reduce((a, b) => a + b.w, 0); S.irng = nRng(S.p.seed * 13 + 5);
   }
   if (!S.inner.length) return null;
@@ -257,14 +266,20 @@ function spawnInside(S) {
   while ((x -= S.inner[k].w) > 0) k++;
   const e = net.edges[S.inner[k].id];
   const clear = (n) => (net.junctions.has(n) ? (net.nodes[n].box || S.p.box) / 2 : 0);
-  const lo = clear(e.from) + S.p.len + 2, hi = e.len - clear(e.to) - 30;   // room to see the junction ahead
+  // room to see the junction ahead: >= 30 m and ~4 s at the speed it appears with (a freeway car popping up 30 m
+  // before a ramp merge at 20 m/s had no time to negotiate it)
+  const lo = clear(e.from) + S.p.len + 2, hi = e.len - clear(e.to) - Math.max(30, 4 * 0.7 * (e.vmax || S.p.vmax));
   if (hi <= lo) return null;
   const lane = (e.nl || 1) > 1 ? Math.floor(S.irng() * e.nl) : 0;
   const s = lo + S.irng() * (hi - lo), arr = (S.on[laneKey(e.id, lane)] ||= []);
   let at = arr.findIndex((o) => o.s < s);   // arr runs front -> back
   if (at < 0) at = arr.length;
   const ahead = arr[at - 1], behind = arr[at];
-  if ((ahead && ahead.s - ahead.len - s < 20) || (behind && s - S.p.len - behind.s < 20)) return null;
+  if ((ahead && ahead.s - ahead.len - s < 20) || (behind && s - S.p.len - behind.s < Math.max(20, 2 * behind.v))) return null;
+  // nobody behind on this road: a fast car about to come in from the road before still needs room (a freeway car
+  // rear-ended a car that appeared 20 m into the next stretch)
+  const FB = !behind && behindInLane(S, e.id, lane, s - S.p.len);
+  if (FB && FB.gap < Math.max(20, 2 * FB.F.v)) return null;
   const route = osmRoute(net, e.id, S.irng);
   if (!route) return null;
   const v = (ahead && ahead.s - s < 60 ? 0.3 : 0.7) * (e.vmax || S.p.vmax);
@@ -288,5 +303,5 @@ if (typeof module !== 'undefined') {
   // node: pull net.js helpers into scope
   const N = require('./net.js');
   Object.assign(globalThis, { createNetSim: N.createNetSim, stepNet: N.stepNet, turnAngle: N.turnAngle, nRng: N.nRng, addCar: N.addCar, sortEdges: N.sortEdges, netLeaderOf: N.netLeaderOf, laneKey: N.laneKey, behindInLane: N.behindInLane });
-  module.exports = { runScenario, OSM_CLASS, osmQuery, osmToBase, osmLonLat, osmRoute, osmEntries, spawnTick, spawnInside, fillRoads };
+  module.exports = { runScenario, OSM_CLASS, osmQuery, osmToBase, osmLonLat, osmRoute, osmEntries, osmDemand, laneFlow, PER_LANE, MAX_LANES, spawnTick, spawnInside, fillRoads };
 }

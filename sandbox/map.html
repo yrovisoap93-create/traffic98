@@ -88,7 +88,7 @@
       <button id="editBtn" title="Click a junction to change its signal or close an approach">Edit roads</button>
       <button id="liveBtn" title="Real incidents, closures, speeds and cameras (Maryland feeds)">Live data</button>
     </div>
-    <div class="row"><label for="vph">Traffic</label><input id="vph" type="range" min="200" max="4000" step="100" value="1500"><output id="vphO"></output></div>
+    <div class="row"><label for="vph" title="Share of a typical weekday rush hour. Each road gets traffic for its size: lanes x what a lane of that kind of road carries.">Traffic</label><input id="vph" type="range" min="5" max="100" step="5" value="30"><output id="vphO"></output></div>
     <fieldset>
       <legend>View</legend>
       <div class="checks">
@@ -254,12 +254,15 @@ const FC = (features) => ({ type: 'FeatureCollection', features });
 let mapReadyFn; const mapReady = new Promise((r) => { mapReadyFn = r; });
 map.once('style.load', () => {
   map.addSource('roads', { type: 'geojson', data: FC([]) });
+  map.addSource('lanes', { type: 'geojson', data: FC([]) });
   map.addSource('bld', { type: 'geojson', data: FC([]) });
   map.addSource('cars', { type: 'geojson', data: FC([]) });
   map.addSource('sig', { type: 'geojson', data: FC([]) });
-  map.addLayer({ id: 'roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round' },
+  map.addLayer({ id: 'roads', type: 'line', source: 'roads', maxzoom: LANE_ZOOM, layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': ['coalesce', ['feature-state', 'col'], '#c8c8c8'], 'line-opacity': 0.55,
       'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, ['*', 0.6, ['get', 'w']], 19, ['*', 9, ['get', 'w']]] } });
+  map.addLayer({ id: 'lanes', type: 'line', source: 'lanes', minzoom: LANE_ZOOM, layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': ['coalesce', ['feature-state', 'col'], '#c8c8c8'], 'line-opacity': 0.55, 'line-width': 2 } });
   map.addLayer({ id: 'sig', type: 'circle', source: 'sig',
     paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2, 19, 7], 'circle-color': ['get', 'c'],
       'circle-stroke-color': '#000', 'circle-stroke-width': 1, 'circle-pitch-alignment': 'map' } });
@@ -313,10 +316,13 @@ function loadArea(d) {
   const base = osmToBase(d.osm, d.bbox);
   const net = buildNet(base);
   A = { name: d.name, base, net, net0: net, edits: [], proj: base.proj };
-  // demand scales with the amount of road: the Traffic slider means "as busy as Old Town Fairfax at this setting"
-  // (~21 km of road there). Bigger area = more cars, else a 300 km network is a few cars lost in it.
+  // Demand comes from the roads themselves: every road entering the map brings lanes x a per-lane rush-hour flow for
+  // its class (osm.js PER_LANE), so a 5-lane freeway gets ~5x a ramp and far more than a side street. The Traffic
+  // slider is the share of that rush hour. (It used to be one total split by road rank: the Katy Fwy got ~1/3 of
+  // what one direction of it really carries and looked like a single lane of cars.)
   A.km = net.list.reduce((s, e) => s + e.len, 0) / 1000;
-  A.scale = Math.max(1, A.km / 21);
+  A.laneKm = net.list.reduce((s, e) => s + e.len * (e.nl || 1), 0) / 1000;
+  A.demand = osmDemand(net);
   closeProps();
   // static road lines (one per OSM direction pair, drawn once; color comes from feature-state)
   const feats = [], seen = new Set();
@@ -332,6 +338,19 @@ function loadArea(d) {
     }
   }
   map.getSource('roads').setData(FC(feats));
+  // zoomed in: one line per lane (offset to where its cars drive) so a 6-lane freeway reads as 6 lanes, each colored by
+  // its own speed. Offsets/widths are meters -> pixels for this latitude (512 px tiles).
+  const lf = [];
+  A.laneFeat = {};
+  for (const e of net.list) for (let k = 0; k < (e.nl || 1); k++) {
+    A.laneFeat[laneKey(e.id, k)] = lf.length;
+    lf.push({ type: 'Feature', id: lf.length, properties: { off: laneOffset(net, e.id, k) },
+      geometry: { type: 'LineString', coordinates: e.pts.map(([x, y]) => osmLonLat(A.proj, x, y)) } });
+  }
+  map.getSource('lanes').setData(FC(lf));
+  const ppm = (z) => (512 * 2 ** z) / (40075016 * Math.cos((A.proj.lat0 * Math.PI) / 180));
+  map.setPaintProperty('lanes', 'line-offset', ['interpolate', ['exponential', 2], ['zoom'], 15, ['*', ppm(15), ['get', 'off']], 22, ['*', ppm(22), ['get', 'off']]]);
+  map.setPaintProperty('lanes', 'line-width', ['interpolate', ['exponential', 2], ['zoom'], 15, 2.6 * ppm(15), 22, 2.6 * ppm(22)]);
   map.getSource('bld').setData(FC((d.buildings || []).map((b) => ({ type: 'Feature', properties: { h: b.h },
     geometry: { type: 'Polygon', coordinates: [b.r] } }))));
   // junction labels for the Diagnose window
@@ -630,8 +649,9 @@ function showAB([a, b], draft) {
 function reset() {
   if (window.twinReset) twinReset();
   S = createNetSim(A.net, { seed: 1 });
-  S.vph = Math.round(+$('vph').value * A.scale);
-  S.maxCars = Math.max(600, Math.round(30 * A.km));
+  S.vph = trafficVph();
+  // room for ~25 cars per km of LANE (a busy freeway lane holds 20-40/km): capped so a huge city can't freeze the page
+  S.maxCars = Math.max(600, Math.min(8000, Math.round(25 * A.laneKm)));
   fillRoads(S, S.vph, S.maxCars);   // start busy, not empty: no minutes of waiting for cars to drive in from the edge
   lastDiag = -99;
 }
@@ -682,21 +702,25 @@ function drawCars() {
   map.getSource('sig').setData(FC(sf));
 }
 
-let roadAcc = {};
-function drawRoads() {   // average speed on each street over the last stretch, as a color
-  const on = $('vRoad').checked;
-  for (const key in A.edgeFeat) {
-    const r = roadAcc[key];
+let roadAcc = {}, laneAcc = {};
+const LANE_ZOOM = 16;   // from here in, roads are drawn lane by lane
+function drawRoads() {   // average speed on each street (zoomed in: each lane) over the last stretch, as a color
+  const on = $('vRoad').checked, lanes = map.getZoom() >= LANE_ZOOM;
+  const [feat, acc, src] = lanes ? [A.laneFeat, laneAcc, 'lanes'] : [A.edgeFeat, roadAcc, 'roads'];
+  for (const key in feat) {
+    const r = acc[key];
     const col = on && r && r.n ? speedColor((r.v / r.n) * MS2KMH) : '#c8c8c8';
-    map.setFeatureState({ source: 'roads', id: A.edgeFeat[key] }, { col });
+    map.setFeatureState({ source: src, id: feat[key] }, { col });
   }
-  roadAcc = {};
+  roadAcc = {}; laneAcc = {};
 }
 function sampleRoads() {
   for (const c of S.cars) {
     const key = c.route[c.ri].slice(0, -1);
     const r = (roadAcc[key] ||= { v: 0, n: 0 });
     r.v += c.v; r.n++;
+    const q = (laneAcc[laneKey(c.route[c.ri], c.lane || 0)] ||= { v: 0, n: 0 });
+    q.v += c.v; q.n++;
   }
 }
 
@@ -764,7 +788,10 @@ function frame(now) {
 $('run').onclick = () => { running = !running; $('run').textContent = running ? 'Pause' : 'Run'; };
 $('speed').onchange = () => { simSpeed = +$('speed').value; };
 $('reset').onclick = () => reset();
-const vphOut = () => { const v = Math.round(+$('vph').value * (A ? A.scale : 1)); $('vphO').textContent = v + ' veh/h'; if (S) S.vph = v; };
+// slider % of rush hour -> veh/h to spawn. Half the trips start inside the map (INSIDE), so the edge share is scaled
+// back up: the roads entering the map then carry their full slider share of rush hour.
+const trafficVph = () => Math.round((+$('vph').value / 100) * (A ? A.demand : 3000) / (1 - INSIDE));
+const vphOut = () => { const v = trafficVph(); $('vphO').textContent = `${$('vph').value}% rush (${v.toLocaleString()}/h)`; if (S) S.vph = v; };
 $('vph').oninput = vphOut; vphOut();
 $('colorBy').onchange = drawLegend; drawLegend();
 $('vAerial').onchange = () => { for (const l of ['world', 'aerial']) map.setLayoutProperty(l, 'visibility', $('vAerial').checked ? 'visible' : 'none'); };
@@ -981,8 +1008,8 @@ const MENUS = {
     '-',
     ...['1', '2', '5', '10', '20'].map((v) => ['Speed ' + v + 'x', () => { $('speed').value = v; $('speed').onchange(); }, '', false, String(simSpeed) === v]),
     '-',
-    ['More traffic', () => { $('vph').value = Math.min(4000, +$('vph').value + 250); vphOut(); }, '+'],
-    ['Less traffic', () => { $('vph').value = Math.max(200, +$('vph').value - 250); vphOut(); }, '-'],
+    ['More traffic', () => { $('vph').value = Math.min(100, +$('vph').value + 5); vphOut(); }, '+'],
+    ['Less traffic', () => { $('vph').value = Math.max(5, +$('vph').value - 5); vphOut(); }, '-'],
     '-',
     ['Color cars by speed', () => { $('colorBy').value = 'speed'; drawLegend(); }, '', false, $('colorBy').value === 'speed'],
     ['Color cars by cause of delay', () => { $('colorBy').value = 'cause'; drawLegend(); }, '', false, $('colorBy').value === 'cause'],
@@ -1028,8 +1055,8 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'z' && A && A.edits.length) { e.preventDefault(); A.edits.pop(); closeProps(); rebuild(); }
   else if (e.key === ' ') { e.preventDefault(); $('run').click(); }
   else if (e.key === 'n' || e.key === 'N') map.easeTo({ bearing: 0, duration: 700 });
-  else if (e.key === '+' || e.key === '=') { $('vph').value = Math.min(4000, +$('vph').value + 250); vphOut(); }
-  else if (e.key === '-') { $('vph').value = Math.max(200, +$('vph').value - 250); vphOut(); }
+  else if (e.key === '+' || e.key === '=') { $('vph').value = Math.min(100, +$('vph').value + 5); vphOut(); }
+  else if (e.key === '-') { $('vph').value = Math.max(5, +$('vph').value - 5); vphOut(); }
 });
 // the Close buttons on the main windows: Diagnose hides (View menu brings it back); the main window can't go
 for (const b of $('diag').querySelectorAll('[aria-label=Close]')) b.onclick = () => { $('diag').hidden = true; };
