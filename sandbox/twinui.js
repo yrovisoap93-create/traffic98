@@ -1,5 +1,8 @@
 // Traffic98 camera twin, browser side (engine pieces live in twin.js).
-// 1. Calibrate: click a spot in the camera picture, then the same spot on the map; 4+ pairs (6 is better).
+// 1. Calibrate. Auto (one click, runs by itself when an uncalibrated camera opens over the simulated area): watch
+//    the traffic ~45-90 s, then work out the camera (autocal.js, in a Web Worker). Then the map's road lines are drawn
+//    on the video with grab dots: drag a dot onto the real paint and the whole camera refits so every line follows.
+//    Manual fallback: click a spot in the picture, then the same spot on the map; 4+ pairs (6 is better).
 // 2. The picture is warped onto the ground in its true place (WebGL, drawn under the roads and cars).
 // 3. Start twin: a car detector runs on the live picture in this browser (COCO-SSD, TensorFlow.js, nothing
 //    leaves the machine, no frame is stored). Detected cars are tracked, become sim cars inside the view, and
@@ -9,8 +12,15 @@
 // fixed markup constants below (no data in them), so insertAdjacentHTML is safe here
 document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
   <div class="btns" style="margin-top:4px">
-    <button id="twCal" title="Match spots in the picture to the map so the video can be laid on the ground">Calibrate...</button>
+    <button id="twAuto" title="Watch the traffic for about a minute and work out where the camera is looking">Auto calibrate</button>
+    <button id="twAlign" disabled title="Show the map's road lines on the video; drag a dot onto the real paint to line them up">Line up...</button>
+    <button id="twCal" title="Match spots in the picture to the map by hand (fallback)">Points...</button>
     <button id="twGo" disabled title="Track the cars in the video and put them in the simulation">Start twin</button>
+  </div>
+  <p class="note" id="twAutoMsg" hidden></p>
+  <div id="twAlignBox" hidden>
+    <p class="note">Drag a dot until its lines sit on the road paint in the video (lane lines, curbs, stop bars). Green = pinned; right-click a green dot to free it.</p>
+    <div class="btns"><button id="twPinClr">Reset dots</button><button id="twAlignDone">Done</button></div>
   </div>
   <div id="twCalBox" hidden>
     <p class="note" id="twMsg"></p>
@@ -22,7 +32,8 @@ $('camV').insertAdjacentHTML('afterend', '<canvas id="twOv" style="position:abso
 $('camV').parentElement.style.position = 'relative';
 
 let TW = null;            // running twin (twin.js state)
-const tw = { cam: null, pairs: [], pend: null, fit: null, view: null, calib: false, gl: null, model: null, dets: [], busy: false };
+const tw = { cam: null, pairs: [], pend: null, fit: null, view: null, calib: false, gl: null, model: null, dets: [], busy: false,
+  camP: null, autoP: null, pins: [], align: false, lines: [], dots: [], drag: null, run: 0 };
 
 // ---------- picture <-> video pixels ----------
 function vidRect() {   // where the picture is drawn inside the <video> box (object-fit: contain)
@@ -56,6 +67,7 @@ function calMsg() {
 }
 
 function refit() {
+  tw.camP = tw.autoP = null; tw.pins = []; showAlign(false);   // hand-clicked points replace the auto camera
   tw.fit = tw.pairs.length >= 4 ? fitHomography(tw.pairs) : null;
   if (tw.fit) {
     const r = vidRect();
@@ -101,12 +113,226 @@ function drawOverlay() {
     });
     if (tw.pend) { const [x, y] = P(...tw.pend); c.strokeStyle = '#f0f'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.stroke(); }
   }
+  if (tw.camP && tw.align) drawLines(c, P);
   if (tw.view && tw.view.cut > 0) { c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(0, 0, ov.width, r.oy + tw.view.cut * r.k); }
   for (const d of tw.dets) {
     const [x, y] = P(d.bx, d.by);
     c.strokeStyle = d.ok ? '#00e5ff' : '#888'; c.strokeRect(x, y, d.bw * r.k, d.bh * r.k);
   }
 }
+
+// ---------- auto calibration (one click) ----------
+const autoMsg = (m) => { $('twAutoMsg').hidden = !m; $('twAutoMsg').textContent = m || ''; };
+function camInArea(c) {
+  const b = A && A.base && A.base.bbox;
+  return !!(b && S && c && isFinite(c.lat) && isFinite(c.lon) && c.lat > b[0] && c.lat < b[2] && c.lon > b[1] && c.lon < b[3]);
+}
+async function autoCal() {
+  const c = tw.cam;
+  if (!c) return;
+  if (!camInArea(c)) return autoMsg('Auto calibrate needs this camera inside the simulated area: move the map over it, press "Simulate this view", then press Auto calibrate.');
+  const run = ++tw.run, alive = () => tw.run === run && tw.cam === c, v = $('camV');
+  stopTwin(); tw.calib = false; $('twCalBox').hidden = true; showAlign(false);
+  tw.autoBusy = true; $('twAuto').textContent = 'Cancel';
+  try {
+    for (let i = 0; i < 100 && v.readyState < 2; i++) { autoMsg('Waiting for the video...'); await new Promise((ok) => setTimeout(ok, 200)); if (!alive()) return; }
+    if (v.readyState < 2) return autoMsg("The video isn't playing, so there's nothing to calibrate from.");
+    await getModel();
+    if (!alive()) return;
+    // watch: at least 45 s, then until 25 cars have been followed, at most 90 s
+    const frames = [], t0 = performance.now() / 1000, W = v.videoWidth, H = v.videoHeight;
+    let n = 0;
+    for (;;) {
+      const t = performance.now() / 1000 - t0, f0 = performance.now();
+      if (t >= 90 || (t >= 45 && n >= 25)) break;
+      let preds = [];
+      if (!v.paused) try { preds = await tw.model.detect(v, 40, 0.3); } catch (err) { console.error(err); }
+      if (!alive()) { tw.dets = []; return; }
+      const dets = []; tw.dets = [];
+      for (const q of preds) {
+        if (!VEH.has(q.class)) continue;
+        const [bx, by, bw, bh] = q.bbox;
+        tw.dets.push({ bx, by, bw, bh, ok: true });
+        if (bh > H * 0.6) continue;
+        dets.push({ u: bx + bw / 2, v: by + bh * 0.85, bu: bx + bw / 2, vb: by + bh, bw, bh, cls: q.class === 'car' ? 'car' : q.class });
+      }
+      frames.push({ t, dets });
+      if (frames.length % 6 === 0) n = linkTracks(frames, W).length;
+      autoMsg(`Auto calibrate: watching the traffic, ${Math.round(t)} s - ${n} cars followed so far (about 45-90 s).`);
+      await new Promise((ok) => setTimeout(ok, Math.max(0, 160 - (performance.now() - f0))));
+    }
+    tw.dets = [];
+    const obs = linkTracks(frames, W), g = toXYp(c.lon, c.lat);
+    autoMsg(`Auto calibrate: ${obs.length} cars followed. Working out the camera angle (up to ~1 min)...`);
+    const ids = {};
+    for (const e of A.net.list) ids[e.id] = 1;
+    const net = { edges: ids, list: A.net.list.filter((e) => e.pts.some(([x, y]) => Math.hypot(x - g.x, y - g.y) < 320)).map((e) => ({ id: e.id, pts: e.pts, nl: e.nl })) };
+    const res = await new Promise((ok) => {
+      const wk = new Worker('autocalw.js');
+      wk.onmessage = (m) => { wk.terminate(); ok(m.data); };
+      wk.onerror = (err) => { wk.terminate(); ok({ ok: false, error: err.message || 'worker failed' }); };
+      tw.worker = wk;
+      wk.postMessage({ net, cam: { x: g.x, y: g.y }, obs, W, H });
+    });
+    tw.worker = null;
+    if (!alive()) return;
+    if (!res.ok) return autoMsg('Auto calibrate failed: ' + res.error);
+    if (!res.r) { autoMsg('Not enough moving traffic was seen to work out the camera. Try again when the road is busier, or use Points... to calibrate by hand.'); return; }
+    tw.pairs = []; tw.autoP = res.r.p; tw.pins = [];
+    setCamModel(res.r.p, W, H);
+    pickDots();
+    showAlign(true);
+    autoMsg(res.r.ambiguous || res.r.onLane < 0.8
+      ? `Not sure about this one (${Math.round(res.r.onLane * 100)}% of cars landed in a lane${res.r.ambiguous ? ', and another camera angle fits almost as well' : ''}). Check the lines against the road paint and drag dots to fix.`
+      : `Done: ${Math.round(res.r.onLane * 100)}% of ${res.r.cars} cars landed in a lane. If a line is off the paint, drag its dot onto it.`);
+  } catch (err) { if (alive()) autoMsg('Auto calibrate failed: ' + err.message); }
+  finally { if (tw.run === run) { tw.autoBusy = false; $('twAuto').textContent = 'Auto calibrate'; } }
+}
+function cancelAuto() { tw.run++; tw.autoBusy = false; if (tw.worker) { tw.worker.terminate(); tw.worker = null; } tw.dets = []; $('twAuto').textContent = 'Auto calibrate'; }
+
+// camera parameters -> the picture/ground mapping everything else uses (same shape as a fitted homography)
+function setCamModel(p, W, H, save = true) {
+  tw.camP = p;
+  const Hi = camHi(p, W, H), Hm = twInv(Hi);
+  tw.fit = { H: Hm, Hi, rms: 0, err: [0], model: true };
+  tw.view = { Hi, W, H, cut: horizonCut(tw.fit, W, H) };
+  if (save && tw.cam) {
+    const LL = (q) => { const [lon, lat] = osmLonLat(A.proj, q.x, q.y); return { ...q, x: undefined, y: undefined, lon, lat }; };
+    localStorage.setItem('twin:' + tw.cam.name, JSON.stringify({ cam: LL(p), auto: tw.autoP ? LL(tw.autoP) : null,
+      pins: tw.pins.map((q) => ({ img: q.img, ll: osmLonLat(A.proj, q.gnd[0], q.gnd[1]) })), W, H }));
+  }
+  $('twGo').disabled = !!TW;
+  $('twAlign').disabled = false;
+  buildLines(); buildProj();
+}
+function loadCamModel(saved) {
+  const XY = (q) => { if (!q) return null; const g = toXYp(q.lon, q.lat); return { x: g.x, y: g.y, h: q.h, yaw: q.yaw, pitch: q.pitch, f: q.f, roll: q.roll || 0 }; };
+  tw.autoP = XY(saved.auto);
+  tw.pins = (saved.pins || []).map((q) => { const g = toXYp(q.ll[0], q.ll[1]); return { img: q.img, gnd: [g.x, g.y] }; });
+  setCamModel(XY(saved.cam), saved.W, saved.H, false);
+  pickDots();
+}
+
+// ---------- line-up: the map's road lines drawn on the video, with grab dots ----------
+function showAlign(on) {
+  tw.align = !!(on && tw.camP); $('twAlignBox').hidden = !tw.align;
+  $('twOv').style.pointerEvents = tw.align ? 'auto' : 'none'; $('twOv').style.cursor = tw.align ? 'grab' : '';
+  if (tw.align) { tw.calib = false; $('twCalBox').hidden = true; $('cam').style.width = '660px'; fitOnScreen($('cam')); }
+  else if (!tw.calib) $('cam').style.width = '372px';
+}
+// curb lines (solid white), lane lines (dashed), center lines of two-way roads (yellow), in ground meters
+function buildLines() {
+  tw.lines = [];
+  const p = tw.camP; if (!p || !A || !A.net) return;
+  const LANE = AC.LANE, net = A.net;
+  const offLine = (pts, off) => pts.map((q, i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+    return [q[0] + (dy / L) * off, q[1] - (dx / L) * off];   // + = right of travel
+  });
+  for (const e of net.list) {
+    if (!e.pts.some(([x, y]) => Math.hypot(x - p.x, y - p.y) < 170)) continue;
+    const two = /[fr]$/.test(e.id) && net.edges[e.id.slice(0, -1) + (e.id.endsWith('f') ? 'r' : 'f')], nl = e.nl || 1;
+    if (two) {
+      if (e.id.endsWith('f')) tw.lines.push({ k: 'c', pts: e.pts });
+      tw.lines.push({ k: 'e', pts: offLine(e.pts, nl * LANE) });
+      for (let i = 1; i < nl; i++) tw.lines.push({ k: 'l', pts: offLine(e.pts, i * LANE) });
+    } else {
+      tw.lines.push({ k: 'e', pts: offLine(e.pts, (-nl * LANE) / 2) }, { k: 'e', pts: offLine(e.pts, (nl * LANE) / 2) });
+      for (let i = 1; i < nl; i++) tw.lines.push({ k: 'l', pts: offLine(e.pts, (-nl * LANE) / 2 + i * LANE) });
+    }
+  }
+  // densify (2 m) so lines clip cleanly at the picture edge / behind the camera
+  for (const ln of tw.lines) {
+    const out = [];
+    for (let i = 0; i + 1 < ln.pts.length; i++) {
+      const [ax, ay] = ln.pts[i], [bx, by] = ln.pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+      for (let k = 0; k < n; k++) out.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
+    }
+    out.push(ln.pts[ln.pts.length - 1]); ln.pts = out;
+  }
+}
+// grab dots: junction centers and curb points near corners, spread over the picture (max 8), plus every pinned dot
+function pickDots() {
+  const p = tw.camP; tw.dots = tw.pins.map((q) => q.gnd);
+  if (!p || !tw.view) return;
+  const V = tw.view, cand = [];
+  for (const j of A.net.junctions || []) { const n = A.net.nodes[j]; if (n) cand.push([n.x, n.y]); }
+  for (const ln of tw.lines) if (ln.k === 'e') for (const i of [6, 15]) { if (ln.pts.length > 2 * i) cand.push(ln.pts[i], ln.pts[ln.pts.length - 1 - i]); }
+  const vis = cand.map((g) => ({ g, m: camProj(p, V.W, V.H, g[0], g[1], 0) }))
+    .filter(({ g, m }) => m && m.u > 15 && m.u < V.W - 15 && m.v > V.cut + 10 && m.v < V.H - 8 && Math.hypot(g[0] - p.x, g[1] - p.y) < 160);
+  const pick = tw.dots.map((g) => camProj(p, V.W, V.H, g[0], g[1], 0)).filter(Boolean);
+  while (tw.dots.length < 8 && vis.length) {
+    let bi = -1, bd = -1;
+    vis.forEach((c, i) => { const d = pick.length ? Math.min(...pick.map((q) => Math.hypot(q.u - c.m.u, q.v - c.m.v))) : c.m.v; if (d > bd) { bd = d; bi = i; } });
+    if (bd < 35) break;
+    const c = vis.splice(bi, 1)[0]; tw.dots.push(c.g); pick.push(c.m);
+  }
+}
+function drawLines(c, P) {
+  const p = tw.camP, V = tw.view; if (!p || !V) return;
+  const sty = { e: ['#fff', []], l: ['rgba(255,255,255,0.8)', [6, 6]], c: ['#ffd400', []] };
+  c.lineWidth = 1.5;
+  for (const ln of tw.lines) {
+    c.strokeStyle = sty[ln.k][0]; c.setLineDash(sty[ln.k][1]); c.beginPath();
+    let on = false;
+    for (const g of ln.pts) {
+      const m = Math.hypot(g[0] - p.x, g[1] - p.y) < 170 && camProj(p, V.W, V.H, g[0], g[1], 0);
+      if (!m || m.v < V.cut) { on = false; continue; }
+      const [x, y] = P(m.u, m.v);
+      if (on) c.lineTo(x, y); else c.moveTo(x, y);
+      on = true;
+    }
+    c.stroke();
+  }
+  c.setLineDash([]); c.lineWidth = 2;
+  for (const g of tw.dots) {
+    const m = camProj(p, V.W, V.H, g[0], g[1], 0); if (!m) continue;
+    const [x, y] = P(m.u, m.v), pinned = tw.pins.some((q) => q.gnd === g);
+    c.fillStyle = pinned ? '#2f2' : 'rgba(255,230,0,0.35)'; c.strokeStyle = pinned ? '#060' : '#000';
+    c.beginPath(); c.arc(x, y, 7, 0, 7); c.fill(); c.stroke();
+    c.strokeStyle = pinned ? '#2f2' : '#ff0'; c.beginPath(); c.arc(x, y, 9, 0, 7); c.stroke();
+  }
+}
+const ovPx = (e) => { const r = vidRect(); return [(e.offsetX - r.ox) / r.k, (e.offsetY - r.oy) / r.k]; };
+function dotAt(e) {
+  const r = vidRect(), [u, v] = ovPx(e), p = tw.camP, V = tw.view;
+  let best = null, bd = 14 / r.k;
+  for (const g of tw.dots) { const m = camProj(p, V.W, V.H, g[0], g[1], 0); const d = m ? Math.hypot(m.u - u, m.v - v) : 1e9; if (d < bd) { bd = d; best = g; } }
+  return best;
+}
+function refitPins() {   // every fit starts from the auto camera, so the order the dots were dragged in doesn't matter
+  const base = tw.autoP || tw.camP;
+  return pinFit(base, tw.pins, tw.view.W, tw.view.H);
+}
+$('twOv').addEventListener('pointerdown', (e) => {
+  if (!tw.align || e.button !== 0) return;
+  const g = dotAt(e); if (!g) return;
+  e.preventDefault(); $('twOv').setPointerCapture(e.pointerId); $('twOv').style.cursor = 'grabbing';
+  tw.pins = tw.pins.filter((q) => q.gnd !== g);
+  tw.drag = { g, pin: { gnd: g, img: ovPx(e) } };
+  tw.pins.push(tw.drag.pin);
+});
+$('twOv').addEventListener('pointermove', (e) => {
+  if (tw.drag) { tw.drag.pin.img = ovPx(e); tw.camP = refitPins(); }   // ~2 ms: the lines follow the mouse
+  else if (tw.align) $('twOv').style.cursor = dotAt(e) ? 'grab' : 'default';
+});
+$('twOv').addEventListener('pointerup', () => {
+  if (!tw.drag) return;
+  tw.drag = null; $('twOv').style.cursor = 'grab';
+  setCamModel(tw.camP, tw.view.W, tw.view.H);   // rebuild the ground picture + save
+  autoMsg(`Lined up with ${tw.pins.length} pinned dot${tw.pins.length === 1 ? '' : 's'}. Saved for this camera.`);
+});
+$('twOv').addEventListener('contextmenu', (e) => {
+  if (!tw.align) return;
+  e.preventDefault();
+  const g = dotAt(e); if (!g || !tw.pins.some((q) => q.gnd === g)) return;
+  tw.pins = tw.pins.filter((q) => q.gnd !== g);
+  setCamModel(refitPins(), tw.view.W, tw.view.H);
+});
+$('twAuto').onclick = () => (tw.autoBusy ? (cancelAuto(), autoMsg('Auto calibrate cancelled.')) : autoCal());
+$('twAlign').onclick = () => showAlign(!tw.align);
+$('twAlignDone').onclick = () => showAlign(false);
+$('twPinClr').onclick = () => { if (!tw.autoP) return; tw.pins = []; setCamModel(tw.autoP, tw.view.W, tw.view.H); pickDots(); autoMsg('Back to the auto calibration.'); };
 
 // ---------- the picture laid on the ground (WebGL warp into a MapLibre canvas source) ----------
 const VS = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
@@ -236,19 +462,28 @@ function twinStatus() {
 }
 
 // ---------- wiring ----------
-function twinOpenCam(c) {   // called by openCam: load this camera's saved calibration
+function twinOpenCam(c) {   // called by openCam: load this camera's saved calibration, or work one out
+  cancelAuto(); autoMsg('');
   stopTwin(); tw.cam = c; tw.pairs = []; tw.pend = null; tw.fit = null; tw.view = null; tw.calib = false;
+  tw.camP = tw.autoP = null; tw.pins = []; tw.dots = []; tw.lines = []; showAlign(false); $('twAlign').disabled = true;
   $('twCalBox').hidden = true;
   const saved = JSON.parse(localStorage.getItem('twin:' + c.name) || 'null');
+  if (saved && saved.cam && A) {
+    const v = $('camV');
+    if (v.videoWidth) loadCamModel(saved); else v.addEventListener('loadedmetadata', () => { if (tw.cam === c) loadCamModel(saved); }, { once: true });
+    return;
+  }
+  if (!saved && camInArea(c)) { autoCal(); return; }   // first time this camera is opened over the sim: calibrate itself
+  if (!saved) autoMsg('Not calibrated yet. To line it up automatically, press "Simulate this view" with the camera in it, then Auto calibrate.');
   if (saved && A) tw.pairs = saved.pairs.map((p) => { const g = toXYp(p.ll[0], p.ll[1]); return { img: p.img, ll: p.ll, gnd: [g.x, g.y] }; });
   const v = $('camV');
   if (tw.pairs.length >= 4) { if (v.videoWidth) refit(); else v.addEventListener('loadedmetadata', refit, { once: true }); }
   else { drawCalPts(); buildProj(); $('twGo').disabled = true; }
 }
-function twinCloseCam() { stopTwin(); tw.cam = null; tw.view = null; tw.gl = null; buildProj(); map.getSource('twPts').setData(FC([])); }
+function twinCloseCam() { cancelAuto(); showAlign(false); tw.camP = null; stopTwin(); tw.cam = null; tw.view = null; tw.gl = null; buildProj(); map.getSource('twPts').setData(FC([])); }
 $('twCal').onclick = () => {
   tw.calib = !tw.calib; $('twCalBox').hidden = !tw.calib;
-  if (tw.calib) { $('cam').style.width = '660px'; fitOnScreen($('cam')); stopTwin(); calMsg(); }
+  if (tw.calib) { showAlign(false); $('cam').style.width = '660px'; fitOnScreen($('cam')); stopTwin(); calMsg(); }
   else $('cam').style.width = '372px';
 };
 $('twDone').onclick = () => { tw.calib = false; $('twCalBox').hidden = true; $('cam').style.width = '372px'; };
