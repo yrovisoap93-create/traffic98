@@ -510,7 +510,11 @@ async function loadAllCams() {
   try {
     const r = await fetch('cams'); if (!r.ok) throw new Error('HTTP ' + r.status);
     const o = await r.json(); CAMV = o.v; CAMS = o.pts;
-    map.getSource('cams').setData(FC(o.pts.map(([lo, la, k], i) => ({ type: 'Feature', properties: { i, k }, geometry: { type: 'Point', coordinates: [lo, la] } }))));
+    // addSource('cams') is queued while the style loads, so getSource can be undefined here:
+    // don't lose the list - retry until the source exists (same trap as the video overlay build).
+    const drawCams = () => { const s = map.getSource('cams'); if (!s) return false;
+      s.setData(FC(o.pts.map(([lo, la, k], i) => ({ type: 'Feature', properties: { i, k }, geometry: { type: 'Point', coordinates: [lo, la] } })))); return true; };
+    if (!drawCams()) { let n = 0; const iv = setInterval(() => { if (drawCams() || ++n > 120) clearInterval(iv); }, 500); }
     const bad = Object.keys(o.errors);
     console.log(`traffic cams: ${o.pts.length} from ${Object.keys(o.counts).length} sources` + (bad.length ? `; failed: ${bad.join(', ')}` : ''));
     camStat();
