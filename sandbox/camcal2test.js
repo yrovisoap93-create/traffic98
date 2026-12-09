@@ -14,6 +14,10 @@ const bench = JSON.parse(fs.readFileSync(benchPath, 'utf8'));
 const BBOX = bench.bbox;
 const W = bench.w, H = bench.h;
 const frames = bench.frames.map(C2.pngDecode);
+// PTZ bursts pan mid-capture: keep only the longest static-camera segment
+const segm = C2.staticSegment(frames);
+const sframes = frames.slice(segm.start, segm.end + 1);
+console.log(`burst: ${frames.length} frames, static segment ${segm.start}-${segm.end} (${sframes.length} frames); max diff in segment ${Math.max(...segm.diffs.slice(segm.start, segm.end)).toFixed(1)}`);
 
 // OSM for the capture box: warm cache only
 const cf = __dirname + '/data/osmcache/' + crypto.createHash('sha1').update(O.osmQuery(BBOX)).digest('hex').slice(0, 16) + '.json';
@@ -40,34 +44,49 @@ const osdBan = m => {
   m.n = 0; for (let i = 0; i < m.m.length; i++) if (m.m[i]) m.n++;
 };
 let best = null;
-for (const f of frames) { const m = C2.paintMask(f); osdBan(m); if (!best || m.n > best.m.n) best = { f, m }; }
+for (const f of sframes) { const m = C2.paintMask(f); osdBan(m); if (!best || m.n > best.m.n) best = { f, m }; }
 const allSegs = C2.ransacSegs(best.m, 90, 40, { raw: true });
-const vpHint = C2.motionVP(frames, bench.dt_ms);
+const vpHint = C2.motionVP(sframes, bench.dt_ms);
 console.log('motion vp hint:', vpHint ? `(${vpHint[0].toFixed(0)},${vpHint[1].toFixed(0)})` : 'none');
-const fam = C2.parallelFamilies(allSegs, { w: W, h: H, vpHint });
-const segs = fam.kept;
-const tracks = C2.motionTracks(frames, bench.dt_ms);
-console.log('stage0: paint px', best.m.n, ' ransac', allSegs.length, '-> parallel-family kept', segs.length, ' families', fam.families.length, ' motion tracks', tracks.length);
-fam.families.forEach((f, i) => console.log(`  fam${i}: vp=(${f.vp[0].toFixed(0)},${f.vp[1].toFixed(0)}) members=${f.members.length} len=${f.len.toFixed(0)}`));
-console.log('  segs:', segs.map(s => `${s.fam === 1 ? 'W' : 'Y'}@${(s.ang * 180 / Math.PI).toFixed(0)}deg L${s.len.toFixed(0)}`).join(' '));
+// v2 stage 0: every long RANSAC segment is evidence; no dominance gate (it collapsed
+// real families at intersections and glare). Direction/position are decided in stage 1.
+const segs = allSegs.filter(s => s.len >= 25);
+const tracks = C2.motionTracks(sframes, bench.dt_ms);
+console.log('stage0: paint px', best.m.n, ' ransac', allSegs.length, '-> evidence segs', segs.length, ' motion tracks', tracks.length);
+console.log('  segs:', segs.map(s => `${(s.ang * 180 / Math.PI).toFixed(0)}deg L${s.len.toFixed(0)}`).join(' '));
 console.log('  track dirs:', tracks.map(t => `(${(Math.atan2(t.dir[1], t.dir[0]) * 180 / Math.PI).toFixed(0)}deg,${t.speed.toFixed(0)}px/s)`).join(' '));
 
 // ---- Stage 1 ----
 const t0 = Date.now();
-const { fams, vps, basins } = C2.searchPoses({ net, cam, W, H, segs, tracks });
+const { fams, vps, basins } = C2.searchPoses2({ net, cam, W, H, segs, tracks });
 console.log('stage1: fams', fams.map(f => (f.ang * 180 / Math.PI).toFixed(0)).join(','), ' vp clusters', vps.length, ` (${Date.now() - t0}ms)`);
-for (const b of basins) console.log(`  basin yaw=${b.yawDeg.toFixed(0).padStart(3)} pitch=${b.pitchDeg.toFixed(0).padStart(2)} cost=${b.cost.toFixed(0).padStart(5)} vpMatch=${b.matched} motion=${b.motion.toFixed(2)} mapMed=${(b.mapMed === undefined ? -1 : b.mapMed).toFixed(1)} mapRes=${(b.mapRes === undefined ? -1 : b.mapRes).toFixed(1)} ${b.pass ? 'PASS' : 'fail'}`);
+for (const b of basins) console.log(`  basin yaw=${b.yawDeg.toFixed(0).padStart(3)} pitch=${b.pitchDeg.toFixed(0).padStart(2)} cost=${b.cost.toFixed(1).padStart(6)} inl=${b.inl.toFixed(0)} vpMatch=${b.matched} motion=${b.motion.toFixed(2)} ${b.pass ? 'PASS' : 'fail'}`);
 
 let fail = 0;
 const check = (ok, msg) => { console.log((ok ? 'ok   ' : 'FAIL ') + msg); if (!ok) fail++; };
-check(segs.length >= 4, 'stage0 lane-family paint segments >= 4');
-check(tracks.length >= 3, 'stage0 motion tracks >= 3');
-check(basins.length > 0 && basins[0].pass, 'top-1 basin passes motion hard gate');
-const passing = basins.filter(b => b.pass), failing = basins.filter(b => !b.pass);
-if (passing.length && failing.length) check(passing[0].motion - Math.max(...failing.map(b => b.motion)) > 0.15, 'motion margin top vs best failing > 0.15');
-else console.log('note: all basins ' + (passing.length ? 'pass' : 'fail') + ' motion gate — margin check n/a');
+check(segs.length >= 4, 'stage0 paint evidence segments >= 4');
+if (tracks.length >= 3) check(basins.length > 0 && basins[0].pass, 'top-1 basin passes motion hard gate');
+else console.log('note: no moving vehicles in static segment — motion gate n/a');
+// design-goal gate: the fitted pose must put the camera's paint ON the map roads
+const top = basins[0];
+const align = top ? C2.paintAlignGround(top.pose, cam, net, best.m.m, W, H) : 0;
+console.log('top-1 paint-on-roadbed alignment:', (align * 100).toFixed(0) + '%');
+check(align >= 0.5, 'top-1 paint lands on map roadbed >= 50%');
 
 // ---- SVG overlays for top-3 basins ----
+// clip: map edges only in a 2-110 m ground ring (near/behind-cam points project
+// as huge chords); evidence segs colored by whether they are inliers at top pose
+const inlierAt = (pose, sg) => {
+  const g = C2.unprojectGround(pose, cam, W, H, (sg.x1 + sg.x2) / 2, (sg.y1 + sg.y2) / 2); if (!g) return false;
+  const ei = C2.nearestEdgeInfo(net, g[0], g[1]); if (!ei.e) return false;
+  const pa = C2.project(pose, cam, W, H, g[0], g[1], 0);
+  const pb = C2.project(pose, cam, W, H, g[0] + ei.tx * 2, g[1] + ei.ty * 2, 0);
+  if (!pa || !pb) return false;
+  const mapAng = Math.atan2(pb[1] - pa[1], pb[0] - pa[0]);
+  let a = Math.abs(((sg.ang - mapAng) % Math.PI + Math.PI) % Math.PI); if (a > Math.PI / 2) a -= Math.PI;
+  return Math.abs(a) * 180 / Math.PI + 8 * Math.max(0, ei.d - C2.edgeHalfWidth(ei.e) - 4) < 22;
+};
+const ringOk = p => { const dx = p[0] - cam.x, dy = p[1] - cam.y, d2 = dx * dx + dy * dy; return d2 > 4 && d2 < 110 * 110; };
 const dir = __dirname + '/../local-work/bench';
 fs.mkdirSync(dir, { recursive: true });
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -77,7 +96,7 @@ basins.slice(0, 3).forEach((b, i) => {
   let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W * 2}" height="${H * 2}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#111"/>`;
   for (const e of net.list) {
     let d = '';
-    for (let k = 0; k < e.pts.length; k += 1) { const p = P(e.pts[k][0], e.pts[k][1]); if (!p) { d += ' '; continue; } if (p[0] < -60 || p[0] > W + 60 || p[1] < -60 || p[1] > H + 60) { d += ' '; continue; } d += (d.endsWith(' ') ? 'M' : 'L') + p[0].toFixed(1) + ' ' + p[1].toFixed(1) + ' '; }
+    for (let k = 0; k < e.pts.length; k += 1) { if (!ringOk(e.pts[k])) { d += ' '; continue; } const p = P(e.pts[k][0], e.pts[k][1]); if (!p) { d += ' '; continue; } if (p[0] < -60 || p[0] > W + 60 || p[1] < -60 || p[1] > H + 60) { d += ' '; continue; } d += (d.endsWith(' ') ? 'M' : 'L') + p[0].toFixed(1) + ' ' + p[1].toFixed(1) + ' '; }
     if (d.trim()) s += `<path d="${d}" stroke="#2a2" stroke-width="1" fill="none"/>`;
   }
   for (const sg of segs) s += `<line x1="${sg.x1}" y1="${sg.y1}" x2="${sg.x2.toFixed(1)}" y2="${sg.y2.toFixed(1)}" stroke="#0ff" stroke-width="1.5"/>`;
@@ -88,7 +107,7 @@ basins.slice(0, 3).forEach((b, i) => {
 });
 // ---- Pixel overlay PNG for top-1 (browser-free eyeball) ----
 const zlib = require('zlib');
-const top = basins[0], S = 3;
+const S = 3; // top basin already bound above
 const pose = { yaw: top.pose.yaw, pitch: top.pose.pitch, f: top.pose.f };
 const OW = W * S, OH = H * S;
 const pix = Buffer.alloc(OW * OH * 3);
@@ -102,9 +121,9 @@ const line = (x1, y1, x2, y2, c) => {
   const n = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) | 0;
   for (let i = 0; i <= n; i++) { const px = x1 + (x2 - x1) * i / n, py = y1 + (y2 - y1) * i / n; put(px, py, c); put(px + 1, py, c); put(px, py + 1, c); }
 };
-for (const e of net.list) { let prev = null; for (const p of e.pts) { const q = C2.project(pose, cam, W, H, p[0], p[1], 0); if (!q) { prev = null; continue; } if (prev) line(prev[0], prev[1], q[0], q[1], [0, 220, 0]); prev = q; } }
-const keptSet = new Set(segs);
-for (const sg of allSegs) line(sg.x1, sg.y1, sg.x2, sg.y2, keptSet.has(sg) ? [0, 255, 255] : [90, 90, 90]);
+// ring clip + inlier coloring helpers defined above the SVG section
+for (const e of net.list) { let prev = null; for (const p of e.pts) { if (!ringOk(p)) { prev = null; continue; } const q = C2.project(pose, cam, W, H, p[0], p[1], 0); if (!q) { prev = null; continue; } if (prev) line(prev[0], prev[1], q[0], q[1], [0, 220, 0]); prev = q; } }
+for (const sg of allSegs) line(sg.x1, sg.y1, sg.x2, sg.y2, inlierAt(pose, sg) ? [0, 255, 255] : [90, 90, 90]);
 for (const t of tracks) line(t.pts[0][0], t.pts[0][1], t.pts[0][0] + t.dir[0] * 18, t.pts[0][1] + t.dir[1] * 18, [255, 255, 0]);
 for (const v of vps) { const x = v.x * S, y = v.y * S; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) put(x + dx, y + dy, [255, 0, 255]); }
 const crcT = (() => { const t = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c; } return t; })();

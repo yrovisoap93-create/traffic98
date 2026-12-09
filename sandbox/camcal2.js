@@ -143,7 +143,7 @@ function parallelFamilies(segs, opts = {}) {
     }
     if (members.length >= 3) {
       const len = members.reduce((a, i) => a + segs[i].len, 0);
-      return { families: [{ vp: [vx, vy], members, len, from: 'motion' }], kept: members.map(i => segs[i]) };
+      return { families: [{ vp: [vx, vy], members, len, from: 'motion' }], kept: members.map(i => segs[i]), dominant: true };
     }
     // weak hint support: fall through to vote clustering
   }
@@ -166,17 +166,36 @@ function parallelFamilies(segs, opts = {}) {
     if (!c) { c = { x: v[0], y: v[1], votes: 0 }; clusters.push(c); }
     c.x = (c.x * c.votes + v[0]) / (c.votes + 1); c.y = (c.y * c.votes + v[1]) / (c.votes + 1); c.votes++;
   }
-  const distToLine = (v, L) => Math.abs(cross([v[0] - L.p[0], v[1] - L.p[1]], L.d));
+  const normA = a => { a = ((a % Math.PI) + Math.PI) % Math.PI; return a > Math.PI / 2 ? a - Math.PI : a; };
+  const angTol = opts.clustAngTol || 0.2;
   const families = [];
   for (const c of clusters) {
     const members = [];
-    for (let i = 0; i < segs.length; i++) if (distToLine([c.x, c.y], lines[i]) <= vpTol) members.push(i);
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i], mx = (s.x1 + s.x2) / 2, my = (s.y1 + s.y2) / 2;
+      // Scale-free membership: the segment direction must POINT AT the cluster VP.
+      // A pure line-distance test is lever-arm sensitive - a 5 px midpoint error at
+      // 300 px range becomes a 60 px miss - which is why real lane families vanished
+      // on low-contrast day frames while intersection strokes still clustered.
+      if (Math.abs(normA(Math.atan2(c.y - my, c.x - mx)) - normA(s.ang)) > angTol) continue;
+      members.push(i);
+    }
     if (members.length >= minSupport) families.push({ vp: [c.x, c.y], members, len: members.reduce((a, i) => a + segs[i].len, 0) });
   }
   families.sort((a, b) => b.len - a.len);
+  // Dominance gate: a real lane family spans the image depth and dwarfs stray-stroke
+  // families; an intersection's crosswalk/stop-bar strokes produce many comparable
+  // families and no dominant one. Without dominance the paint carries no lane
+  // evidence, so return empty rather than overfitting every stroke into a family.
+  let dominant = true;
+  if (families.length > 2) {
+    const lens = families.map(f => f.len).sort((a, b) => a - b);
+    if (families[0].len < 3 * lens[lens.length >> 1]) dominant = false;
+  }
+  if (!dominant) return { families: [], kept: [], dominant: false };
   const keepIdx = new Set();
   for (const f of families) for (const i of f.members) keepIdx.add(i);
-  return { families, kept: segs.filter((_, i) => keepIdx.has(i)) };
+  return { families, kept: segs.filter((_, i) => keepIdx.has(i)), dominant: true };
 }
 
 // Road VP from traffic flow: vehicles drive parallel to the lanes in 3D, so the
@@ -249,20 +268,43 @@ function motionTracks(frames, dtMs) {
     }
     perFrame.push(blobs);
   }
-  // link consecutive frames by nearest centroid
-  const tracks = [];
-  let prev = perFrame[0].map((b, i) => ({ id: i, pts: [[b.x, b.y, 0]] }));
+  // link consecutive frames by nearest centroid. Gate scales with frame gap: a fixed
+  // px budget per pair only allows that many px/s, so a 1 fps capture would reject
+  // every real vehicle (crossing cars move 50-150 px/s). 100 px/s ceiling, 24 px floor.
+  const gate = Math.max(24, 100 * (dtMs / 1000));
+  // Global nearest assignment (sort all track-blob pairs by distance, greedily
+  // accept) instead of per-track nearest: with several vehicles in frame, per-track
+  // nearest swaps identities when two cars cross and both swapped tracks then die
+  // at the length gate. Coasting: a track that misses one frame keeps its identity
+  // and links on the next (detection dropouts on dark/silver cars at 1 fps are the
+  // norm, and retiring on the first miss throws away the only good evidence).
+  let prev = perFrame[0].map((b, i) => ({ id: i, pts: [[b.x, b.y, 0]], missed: 0 }));
   for (let f = 1; f < nf; f++) {
-    const used = new Set(); const next = [];
-    for (const t of prev) {
-      const [lx, ly] = t.pts[t.pts.length - 1];
-      let best = -1, bd = 24 * 24;
-      for (let i = 0; i < perFrame[f].length; i++) {
-        if (used.has(i)) continue;
-        const dx = perFrame[f][i].x - lx, dy = perFrame[f][i].y - ly; const d = dx * dx + dy * dy;
-        if (d < bd) { bd = d; best = i; }
-      }
-      if (best >= 0) { used.add(best); t.pts.push([perFrame[f][best].x, perFrame[f][best].y, f]); next.push(t); }
+    const pairs = [];
+    prev.forEach((t, ti) => {
+      const last = t.pts[t.pts.length - 1];
+      const gap = f - last[2];
+      const g2 = gate * gate * gap * gap;   // allowance grows with the coast gap
+      perFrame[f].forEach((b, bi) => {
+        const dx = b.x - last[0], dy = b.y - last[1], d = dx * dx + dy * dy;
+        if (d < g2) pairs.push({ ti, bi, d });
+      });
+    });
+    pairs.sort((a, b) => a.d - b.d);
+    const usedT = new Set(), usedB = new Set(), next = [];
+    for (const p of pairs) {
+      if (usedT.has(p.ti) || usedB.has(p.bi)) continue;
+      usedT.add(p.ti); usedB.add(p.bi);
+      const t = prev[p.ti];
+      const bl = perFrame[f][p.bi];
+      t.pts.push([bl.x, bl.y, f]); t.missed = 0;
+      next.push(t);
+    }
+    for (let ti = 0; ti < prev.length; ti++) {
+      if (usedT.has(ti)) continue;
+      const t = prev[ti];
+      if (t.missed >= 1) continue;          // two consecutive misses: retire
+      t.missed++; next.push(t);             // coast: keep identity, add no point
     }
     prev = next;
   }
@@ -501,4 +543,130 @@ function searchPoses(o) {
   return { fams, vps, basins: out };
 }
 
-module.exports = { pngDecode, paintMask, ransacSegs, thinLineFilter, parallelFamilies, motionVP, motionTracks, laneFamilies, vpClusters, vpCost, motionScore, mapCost, distToNet, nearestEdge, edgeHalfWidth, searchPoses, project, unprojectGround, vpOf, basis };
+// --- burst segmentation: PTZ cams pan mid-burst, which poisons both the median
+// background (motionTracks) and the best-paint-frame pick. Mean abs luma diff
+// between consecutive frames separates "camera moved" (pan: scene churns) from
+// "cars moved" (few % of px differ). Longest run of static pairs = one view.
+function frameDiff(a, b) {
+  let s = 0, n = 0;
+  for (let i = 0; i < a.rgb.length; i += 4 * 3) { s += Math.abs(a.rgb[i] - b.rgb[i]); n++; }
+  return s / n;
+}
+function staticSegment(frames, thresh = 4) {
+  const d = [];
+  for (let i = 0; i + 1 < frames.length; i++) d.push(frameDiff(frames[i], frames[i + 1]));
+  let bestS = 0, bestE = 0, s = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (d[i] < thresh) { if (i - s > bestE - bestS) { bestS = s; bestE = i; } }
+    else s = i + 1;
+  }
+  return { start: bestS, end: bestE + 1, diffs: d };   // inclusive frame range
+}
+
+// ---- v2 stage 1: directed per-evidence cost ----------------------------------
+// v1 matched paint VP CLUSTERS to map lane families behind a dominance gate; at
+// intersections / water glare the clusters collapse and every basin ties (the
+// Fairfax + bridge benches). v2 ties EACH oriented evidence (paint segment, car
+// track) to the map road it lies ON: unproject its midpoint, find the nearest map
+// edge, require (a) the evidence's image direction matches that edge's PROJECTED
+// direction at the same ground spot (kills 90-deg / symmetric-cross errors by
+// construction) and (b) it sits on that roadbed (residual beyond lane half-width,
+// which is what separates parallel decks / service roads). Per-evidence error,
+// taken as a MEDIAN so a few glare blobs can't drag the fit. No VP clustering,
+// no dominance gate, no family bookkeeping.
+const nrm = a => { a = ((a % Math.PI) + Math.PI) % Math.PI; return a > Math.PI / 2 ? a - Math.PI : a; };
+const undirDeg = (a, b) => Math.abs(nrm(a - b)) * 180 / Math.PI;
+
+// nearest map edge point + unit tangent (net.list local meters)
+function nearestEdgeInfo(net, x, y) {
+  let best = null;
+  for (const e of net.list) {
+    const pts = e.pts;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const ax = pts[i][0], ay = pts[i][1], dx = pts[i + 1][0] - ax, dy = pts[i + 1][1] - ay;
+      const L2 = dx * dx + dy * dy || 1e-9;
+      let t = ((x - ax) * dx + (y - ay) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+      if (!best || d < best.d) { const L = Math.sqrt(L2); best = { d, e, tx: dx / L, ty: dy / L }; }
+    }
+  }
+  return best || { d: 1e9, e: null, tx: 0, ty: 0 };
+}
+
+function directedCost(pose, cam, net, segs, tracks, W, H) {
+  const ev = [];
+  const add = (mx, my, imgAng, w) => {
+    const g = unprojectGround(pose, cam, W, H, mx, my); if (!g) return;
+    const ei = nearestEdgeInfo(net, g[0], g[1]); if (!ei.e) return;
+    const pa = project(pose, cam, W, H, g[0], g[1], 0);
+    const pb = project(pose, cam, W, H, g[0] + ei.tx * 2, g[1] + ei.ty * 2, 0);
+    if (!pa || !pb) return;
+    const mapAng = Math.atan2(pb[1] - pa[1], pb[0] - pa[0]);
+    const a = undirDeg(imgAng, mapAng);
+    const p = Math.max(0, ei.d - edgeHalfWidth(ei.e) - 4);
+    ev.push({ a, p, e: a + 8 * p, w: w || 1 });
+  };
+  for (const s of segs) add((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, s.ang, s.len);
+  for (const t of tracks) { const p0 = t.pts[0], p1 = t.pts[t.pts.length - 1]; add(p0[0], p0[1], Math.atan2(p1[1] - p0[1], p1[0] - p0[0]), t.pathLen || 40); }
+  if (ev.length < 4) return { cost: 300, angMed: 90, posMed: 99, inl: 0, n: ev.length };
+  // Median over ALL evidence prefers degenerate poses: at an intersection centre
+  // every direction lands on an edge, so garbage evidence "aligns" there too.
+  // Real paint is LONG and consistent: score = length-weighted inlier mass under
+  // the alignment threshold, with the all-evidence median as a tie-breaker only.
+  const T = 22;
+  let inl = 0; const inlA = [];
+  for (const x of ev) if (x.e < T) { inl += x.w; inlA.push(x.a); }
+  const es = ev.map(x => x.e).sort((x, y) => x - y);
+  const med = es[es.length >> 1];
+  const as = ev.map(x => x.a).sort((x, y) => x - y), ps = ev.map(x => x.p).sort((x, y) => x - y);
+  return { cost: -inl / 10 + 0.01 * med, angMed: inlA.length ? inlA.sort((x, y) => x - y)[inlA.length >> 1] : as[as.length >> 1], posMed: ps[ps.length >> 1], inl, n: ev.length };
+}
+
+// design-goal metric: fraction of paint pixels (lower image half) whose unprojected
+// ground point lands on a map roadbed (within lane half-width + margin)
+function paintAlignGround(pose, cam, net, m, W, H) {
+  let hit = 0, tot = 0;
+  for (let y = (H * 0.5) | 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
+    const v = m[y * W + x]; if (v !== 1 && v !== 2) continue; tot++;
+    const g = unprojectGround(pose, cam, W, H, x, y); if (!g) continue;
+    const ne = nearestEdge(net, g[0], g[1]);
+    if (ne.e && ne.d <= edgeHalfWidth(ne.e) + 5) hit++;
+  }
+  return tot ? hit / tot : 0;
+}
+
+function searchPoses2({ net, cam, W, H, segs, tracks }) {
+  const fams = laneFamilies(net);
+  const f0 = 1.2 * H;
+  const poses = [];
+  for (let yaw = 0; yaw < 180; yaw += 3) for (let pitch = 2; pitch <= 20; pitch += 2) for (const fs of [0.85, 0.95, 1.05, 1.15]) {
+    const pose = { x: cam.x, y: cam.y, z: cam.z, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, f: f0 * fs };
+    poses.push({ pose, ...directedCost(pose, cam, net, segs, tracks, W, H) });
+  }
+  poses.sort((a, b) => a.cost - b.cost);
+  const keep = [];
+  for (const p of poses) { if (keep.length >= 6) break; if (keep.every(k => Math.abs(nrm(k.pose.yaw - p.pose.yaw)) > 0.15 || Math.abs(k.pose.pitch - p.pose.pitch) > 0.08)) keep.push(p); }
+  const out = [];
+  for (const b of keep) {   // local refine: yaw / pitch / focal / height
+    let best = b;
+    for (let pass = 0; pass < 2; pass++)
+      for (const dy of [-3, 0, 3]) for (const dp of [-1.5, 0, 1.5]) for (const fs of [-0.06, 0, 0.06]) for (const dz of [-2, 0, 2]) {
+        if (!dy && !dp && !fs && !dz) continue;
+        const pose = { ...best.pose, yaw: best.pose.yaw + dy * Math.PI / 180, pitch: best.pose.pitch + dp * Math.PI / 180, f: best.pose.f * (1 + fs), z: best.pose.z + dz };
+        if (pose.pitch < 0.5 || pose.pitch > 1.2 || pose.z < 3) continue;
+        const c = directedCost(pose, cam, net, segs, tracks, W, H);
+        if (c.cost < best.cost) best = { pose, ...c };
+      }
+    out.push(best);
+  }
+  out.sort((a, b) => a.cost - b.cost);
+  const basins = out.map(b => ({
+    ...b, yawDeg: ((b.pose.yaw * 180 / Math.PI) % 360 + 360) % 360, pitchDeg: b.pose.pitch * 180 / Math.PI,
+    motion: motionScore(b.pose, cam, W, H, fams, tracks), matched: 0, mapMed: -1, mapRes: -1,
+  }));
+  for (const b of basins) b.pass = b.motion >= 0.5;
+  return { fams, vps: [], basins };
+}
+
+module.exports = { pngDecode, paintMask, ransacSegs, thinLineFilter, parallelFamilies, motionVP, motionTracks, laneFamilies, vpClusters, vpCost, motionScore, mapCost, distToNet, nearestEdge, edgeHalfWidth, searchPoses, project, unprojectGround, vpOf, basis,
+  directedCost, nearestEdgeInfo, paintAlignGround, searchPoses2, staticSegment, frameDiff };
