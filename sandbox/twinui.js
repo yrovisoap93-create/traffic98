@@ -45,7 +45,7 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
   </div>
   <div id="twMoveBox" hidden>
     <p class="note">Drag the magenta marker to move the camera (its aim stays). Drag a green warp point to bend the view onto that spot on the map - the picture follows live, releasing saves.</p>
-    <div class="btns"><button id="twMoveAuto" title="Throw away the manual alignment and go back to what auto calibrate found">Back to auto</button><button id="twMoveDone">Done</button></div>
+    <div class="btns"><button id="twMoveAdd" title="Then click the map where a feature you see in the video is">+ Add warp point</button><button id="twMoveAuto" title="Throw away the manual alignment and go back to what auto calibrate found">Back to auto</button><button id="twMoveDone">Done</button></div>
   </div>
   <div id="twCalBox" hidden>
     <p class="note" id="twMsg"></p>
@@ -59,7 +59,7 @@ $('camV').parentElement.style.position = 'relative';
 let TW = null;            // running twin (twin.js state)
 const tw = { cam: null, pairs: [], pend: null, fit: null, view: null, calib: false, gl: null, model: null, dets: [], busy: false,
   camP: null, autoP: null, pins: [], align: false, lines: [], dots: [], drag: null, run: 0,
-  views: [], vi: -1, ptz: newPtz(), move: false, marks: [], mdrag: null };
+  views: [], vi: -1, ptz: newPtz(), move: false, marks: [], mdrag: null, madd: false };
 function newPtz() { return { ref: null, base: 0, moving: 0, last: null, busy: false, held: null, touchT: 0 }; }
 const say = (s, m) => { if (s === tw) autoMsg(m); else s.msg = m; };
 
@@ -397,6 +397,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
   .twm:active { cursor: grabbing; }
   .twm.cam { width: 22px; height: 22px; background: #ff00ff; border-color: #fff; box-shadow: 0 0 0 2px #000, 0 0 8px 3px rgba(255, 0, 255, 0.65); }
   .twm.pin { width: 18px; height: 18px; background: #22ee22; }
+  #twMoveAdd.armed { outline: 2px solid #2f2; }
 </style>`);
 let mvPend = false;
 function mvApply() {   // live rebuild during a drag, coalesced to at most one per animation frame
@@ -448,19 +449,54 @@ function moveRay() {   // dashed magenta ray: which way the camera looks, so mov
   src.setData(FC([{ type: 'Feature', properties: {}, geometry: { type: 'LineString',
     coordinates: [osmLonLat(A.proj, p.x, p.y), osmLonLat(A.proj, p.x + Math.cos(p.yaw) * L, p.y + Math.sin(p.yaw) * L)] } }]));
 }
+function seedWarpPins(n = 4) {   // move mode needs warp points to bend the view with; auto/help calibrate leaves none, so plant them on the most visible junctions and curb corners
+  const p = tw.camP, V = tw.view; if (!p || !V || !A) return;
+  const cand = [];
+  for (const j of A.net.junctions || []) { const nd = A.net.nodes[j]; if (nd) cand.push([nd.x, nd.y]); }
+  for (const ln of tw.lines) if (ln.k === 'e') for (const i of [6, 15]) { if (ln.pts.length > 2 * i) cand.push(ln.pts[i], ln.pts[ln.pts.length - 1 - i]); }
+  const vis = cand.map((g) => ({ g, m: camProj(p, V.W, V.H, g[0], g[1], 0) }))
+    .filter(({ g, m }) => m && m.u > 25 && m.u < V.W - 25 && m.v > V.cut + 12 && m.v < V.H - 12 && Math.hypot(g[0] - p.x, g[1] - p.y) < 160);
+  tw.pins = [];
+  const pick = [];
+  while (tw.pins.length < n && vis.length) {   // spread over the picture, same rule as pickDots
+    let bi = -1, bd = -1;
+    vis.forEach((c, i) => { const d = pick.length ? Math.min(...pick.map((q) => Math.hypot(q.u - c.m.u, q.v - c.m.v))) : c.m.v; if (d > bd) { bd = d; bi = i; } });
+    if (bd < 45) break;
+    const c = vis.splice(bi, 1)[0];
+    tw.pins.push({ gnd: c.g, img: [c.m.u, c.m.v] }); pick.push(c.m);
+  }
+}
+function twMoveClick(e) {   // "+ Add warp point": the next map click plants one wherever the user says a feature they see in the video is
+  if (!tw.move || !tw.madd || !tw.camP || !tw.view || !A) return;
+  const g = toXYp(e.lngLat.lng, e.lngLat.lat);
+  const m = camProj(tw.camP, tw.view.W, tw.view.H, g.x, g.y, 0);
+  if (!m) { autoMsg('That spot is outside the camera view - pick somewhere you can see in the video.'); return; }
+  tw.pins.push({ gnd: [g.x, g.y], img: [m.u, m.v] });
+  setCamModel(tw.camP, tw.view.W, tw.view.H);
+  moveMarks();
+  autoMsg(`Warp point added (${tw.pins.length} total) - drag it onto where that spot really is.`);
+}
+function movePinRemove(i) {
+  if (!tw.move || !tw.pins[i]) return;
+  tw.pins.splice(i, 1);
+  setCamModel(tw.autoP ? refitPins() : tw.camP, tw.view.W, tw.view.H);
+  moveMarks();
+  autoMsg(tw.pins.length ? `Warp point removed - ${tw.pins.length} left.` : 'All warp points removed.');
+}
 function moveMarks() {
   moveClear();
   if (!tw.move || !tw.camP || !A) return;
   const add = (kind, i, ll, cls, title) => {
     const el = document.createElement('div');
     el.className = 'twm ' + cls; el.title = title;
+    if (kind === 'pin') el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); movePinRemove(i); });
     const mk = new maplibregl.Marker({ element: el, draggable: true, anchor: 'center' }).setLngLat(ll).addTo(map);
     mk.on('drag', () => moveDragMove(kind, i, mk));
     mk.on('dragend', () => moveDragEnd(kind));
     tw.marks.push({ kind, i, el, mk });
   };
   add('cam', -1, osmLonLat(A.proj, tw.camP.x, tw.camP.y), 'cam', 'Camera spot - drag to move the camera (its aim stays)');
-  tw.pins.forEach((q, i) => add('pin', i, osmLonLat(A.proj, q.gnd[0], q.gnd[1]), 'pin', 'Warp point - drag to align the view (release saves)'));
+  tw.pins.forEach((q, i) => add('pin', i, osmLonLat(A.proj, q.gnd[0], q.gnd[1]), 'pin', 'Warp point - drag onto where that spot really is; right-click to remove'));
   moveRay();
 }
 function moveClear() {
@@ -471,16 +507,21 @@ function moveClear() {
 function moveOpen(on) {
   tw.move = !!(on && tw.camP);
   $('twMoveBox').hidden = !tw.move;
-  if (!tw.move) { moveClear(); return; }
+  if (!tw.move) { tw.madd = false; $('twMoveAdd').textContent = '+ Add warp point'; $('twMoveAdd').classList.remove('armed'); map.off('click', twMoveClick); moveClear(); return; }
   helpOpen(false);
   if (tw.calib) { tw.calib = false; $('twCalBox').hidden = true; }
   showAlign(false);
+  if (!tw.pins.length) { seedWarpPins(); if (tw.pins.length) setCamModel(tw.camP, tw.view.W, tw.view.H); }   // auto/help calibrate leaves no warp points: plant some so there is something to bend the view with
+  map.on('click', twMoveClick);
   moveMarks();
-  autoMsg('Drag the magenta marker to move the camera; drag a green warp point to re-align. The picture follows live; releasing saves.');
+  autoMsg(tw.pins.length
+    ? 'Drag the magenta marker to move the camera; drag a green warp point onto where that spot really is (right-click removes it). The picture follows live; releasing saves.'
+    : 'Drag the magenta marker to move the camera. No warp points fit here - use "+ Add warp point" and click the map.');
 }
 $('twMove').onclick = () => moveOpen(!tw.move);
 $('twMoveDone').onclick = () => moveOpen(false);
-$('twMoveAuto').onclick = () => { if (!tw.autoP) return; tw.pins = []; setCamModel(tw.autoP, tw.view.W, tw.view.H); pickDots(); moveMarks(); autoMsg('Back to the auto calibration.'); };
+$('twMoveAdd').onclick = () => { tw.madd = !tw.madd; $('twMoveAdd').textContent = tw.madd ? 'Click the map...' : '+ Add warp point'; $('twMoveAdd').classList.toggle('armed', tw.madd); autoMsg(tw.madd ? 'Add warp point armed - click the map where a feature you see in the video is.' : 'Add warp point off.'); };
+$('twMoveAuto').onclick = () => { if (!tw.autoP) return; tw.pins = []; setCamModel(tw.autoP, tw.view.W, tw.view.H); pickDots(); seedWarpPins(); moveMarks(); autoMsg('Back to the auto calibration, with fresh warp points.'); };
 
 // ---------- the picture laid on the ground (WebGL warp into a MapLibre canvas source) ----------
 // One WebGL context does the warp for every camera; each camera's ground picture is a plain 2D canvas it's copied into.
@@ -512,6 +553,10 @@ function warpGL() {
   return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op'), gain: u('gain') });
 }
 function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet's are only shown when s.show
+  if (!map.isStyleLoaded()) {   // style not up yet (page just opened): retry once instead of throwing
+    if (!buildProj.retry) { buildProj.retry = 1; map.once('idle', () => { buildProj.retry = 0; buildProj(s); }); }
+    return;
+  }
   const id = s === tw ? 'twProj' : s.layer;
   if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(id)) map.removeSource(id);
