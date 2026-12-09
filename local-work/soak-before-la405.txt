@@ -1,0 +1,8 @@
+la_405 cars 1576 done 4781 lc 9801 wrong 0 coll 0 box 0 stuck>2m 98 lost 132.3 veh-h  fastroads mean v 21 km/h  (33 s)
+  top blame junction wait @ 7180401423 10% | car-following @ 49285965.0f 9% | junction wait @ 13330131851 8% | junction wait @ 1717103535 7% | red light @ 50782609 6%
+  stuck at [
+  [ 'junction wait @ 50782609', 37 ],
+  [ 'red light @ 50782609', 27 ],
+  [ 'junction wait @ 1717101547', 12 ],
+  [ 'red light @ 13598634746', 12 ]
+]

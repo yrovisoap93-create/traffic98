@@ -1,0 +1,8 @@
+fairfax_big cars 1410 done 2890 lc 9303 wrong 1 coll 0 box 0 stuck>2m 46 lost 81.7 veh-h  fastroads mean v 13 km/h  (51 s)
+  top blame junction wait @ 1449263508 7% | red light @ 1449266401 3% | red light @ 1449266397 3% | red light @ 1454754932 3% | junction wait @ 1449266401 3%
+  stuck at [
+  [ 'red light @ 49598693', 9 ],
+  [ 'junction wait @ 1454754919', 7 ],
+  [ 'junction wait @ 1454754932', 6 ],
+  [ 'junction wait @ 594339879', 5 ]
+]

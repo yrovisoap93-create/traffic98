@@ -221,6 +221,11 @@ function laneRange(net, i, o) {
   return r;
 }
 const FORK_ANG = 0.6;
+// my in-lane lands past the exit road's lanes = I squeeze into a shared edge lane (weave/zipper)
+const squeezes = (net, i, o, l) => { const x = (l || 0) + (laneRange(net, i, o)[2] || 0); return x < 0 || x >= nlOf(net, o); };
+// the node ahead splits into 2+ gentle forward exits = a fork/gore: a car that can't stop there misses its exit
+const isFork = (net, i) => { const nd = net.edges[i].to, bk = net.edges[i].from, outs = net.outs[nd].filter((x) => net.edges[x].to !== bk);
+  return outs.length > 1 && outs.every((x) => Math.abs(turnAngle(net, i, x)) < FORK_ANG); };
 function sideOf(net, node, h, eid, out) {   // + = left of heading h, for a point ~40 m along edge eid from the node
   const e = net.edges[eid], q = edgePoint(e, out ? Math.min(40, e.len) : Math.max(0, e.len - 40)), N0 = net.nodes[node];
   return Math.cos(h) * (q.y - N0.y) - Math.sin(h) * (q.x - N0.x);
@@ -488,6 +493,11 @@ function mayEnter(S, c, J) {
     // a MERGE (same exit, paths don't cross) isn't a stop-sign crossing: you slot in behind it, so a ~2 s gap does,
     // and in crawling traffic it's a zipper (take turns). A 5 s rule here jammed on-ramps behind busy freeways
     const merge = k.outEdge === J.outEdge;
+    // same priority: the movement whose lane carries on keeps it, the one squeezing in yields with a merge gap
+    if (merge && lv === mine) {
+      const a = squeezes(S.net, k.inEdge, k.outEdge, k.inLane), b = squeezes(S.net, J.inEdge, J.outEdge, J.inLane);
+      if (a !== b) lv += b ? 1 : -1;
+    }
     if (merge && lv > mine && Math.max(o.v, c.v) < 5) lv = mine;
     // impatience: the gap a side-street driver accepts shrinks from 5 s to 3 s over a minute of waiting
     const gap = merge ? 2 : Math.max(3, 5 - (S.t - c.claim.t) / 30);
@@ -506,11 +516,11 @@ function mayEnter(S, c, J) {
 // Same for a car stuck at the stop line in the wrong lane for its turn (couldn't get over): after 20 s it misses the
 // turn and goes where its lane may go.
 const REROUTE_WAIT = 60, WRONG_LANE_WAIT = 20;
-function rerouteIfGridlocked(S, c, J) {
+function rerouteIfGridlocked(S, c, J, force = false) {
   const net = S.net, [lo, hi] = laneRange(net, J.inEdge, J.outEdge), wrong = J.inLane < lo || J.inLane > hi;
   if (!wrong && exitRoom(S, J.node, J.outEdge, c.len, J.outLane)) { c.claim.fullSince = undefined; return false; }
   c.claim.fullSince ??= S.t;
-  if (S.t - c.claim.fullSince < (wrong ? WRONG_LANE_WAIT : REROUTE_WAIT)) return false;
+  if (!force && S.t - c.claim.fullSince < (wrong ? WRONG_LANE_WAIT : REROUTE_WAIT)) return false;
   const back = net.edges[J.inEdge].from, k = c.route.indexOf(J.inEdge, c.ri);
   if (k < 0) return false;
   for (const o of net.outs[J.node]) {
@@ -580,7 +590,9 @@ function stepNet(S) {
         else if (sig === 'Y') c.claim.go = c.claim.go && edge < (c.v * c.v) / (2 * 3);
         else c.claim.go = mustGo || (!wrong && mayEnter(S, c, J));
       }
-      if (!c.claim.go && S.reroute && !c.loop && c.v < 0.5 && sig !== 'R' && sig !== 'Y' && rerouteIfGridlocked(S, c, J)) {
+      const giveUp = c.claim.wrong && !c.claim.go && !net.signals[J.node] && isFork(net, J.inEdge) &&
+        nIdm(c.v, c.v, stopAt, d.v0, d.T, 0.5, d.a, d.b) < -d.b;   // would have to brake hard at the gore: miss the exit
+      if (!c.claim.go && S.reroute && !c.loop && (c.v < 0.5 || giveUp) && sig !== 'R' && sig !== 'Y' && rerouteIfGridlocked(S, c, J, giveUp)) {
         acc = Math.min(acc, -2); why = 'junction'; at = J.node;   // hold still; new plan: ask the junction again next step
       } else if (!c.claim.go) {
         const a2 = nIdm(ov, ov, stopAt + myMoved, d.v0, d.T, 0.5, d.a, d.b);

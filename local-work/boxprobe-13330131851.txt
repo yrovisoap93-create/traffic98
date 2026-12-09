@@ -1,0 +1,107 @@
+
+t=15 car 75 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   inside box: 26 650.0f>779.0f L-1->L0 | 349 650.0f>629.0f L3->L3
+   BLOCKED BY 622 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.5 v=0.0 merge=true
+
+t=15 car 622 waited 0s  333.0f>779.0f L0->L0  sig=null wrong=false root=junction wait
+   inside box: 26 650.0f>779.0f L-1->L0 | 349 650.0f>629.0f L3->L3
+   BLOCKED BY 75 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=15 car 657 waited 0s  650.0f>779.0f L1->L0  sig=null wrong=true root=junction wait
+   inside box: 26 650.0f>779.0f L-1->L0 | 349 650.0f>629.0f L3->L3
+   BLOCKED BY 622 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.5 v=0.0 merge=true
+
+t=20 car 622 waited 5s  333.0f>779.0f L0->L0  sig=null wrong=false root=junction wait
+   inside box: 75 650.0f>779.0f L3->L0 | 802 650.0f>629.0f L-1->L2
+   BLOCKED BY 1057 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=26.8 v=5.9 merge=true
+
+t=20 car 657 waited 5s  650.0f>779.0f L2->L0  sig=null wrong=true root=junction wait
+   inside box: 75 650.0f>779.0f L3->L0 | 802 650.0f>629.0f L-1->L2
+   BLOCKED BY 622 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.5 v=0.0 merge=true
+
+t=25 car 657 waited 10s  650.0f>779.0f L2->L0  sig=null wrong=true root=junction wait
+   BLOCKED BY 622 333.0f>779.0f L0->L0  lv=51 mine=51 go=true dist=16.7 v=1.8 merge=true
+
+t=25 car 1057 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 622 333.0f>779.0f L0->L0  lv=51 mine=51 go=true dist=16.7 v=1.8 merge=true
+
+t=30 car 657 waited 15s  650.0f>779.0f L2->L0  sig=null wrong=true root=junction wait
+   inside box: 622 333.0f>779.0f L-1->L0
+
+t=30 car 1057 waited 5s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   inside box: 622 333.0f>779.0f L-1->L0
+
+t=50 car 923 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   inside box: 989 333.0f>779.0f L-1->L0 | 1082 650.0f>629.0f L-1->L2
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=18.7 v=1.0 merge=true
+
+t=50 car 947 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   inside box: 989 333.0f>779.0f L-1->L0 | 1082 650.0f>629.0f L-1->L2
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=18.7 v=1.0 merge=true
+
+t=50 car 977 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   inside box: 989 333.0f>779.0f L-1->L0 | 1082 650.0f>629.0f L-1->L2
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=18.7 v=1.0 merge=true
+
+t=50 car 1068 waited 0s  333.0f>779.0f L0->L0  sig=null wrong=false root=junction wait
+   inside box: 989 333.0f>779.0f L-1->L0 | 1082 650.0f>629.0f L-1->L2
+   BLOCKED BY 977 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=17.2 v=0.0 merge=true
+
+t=55 car 947 waited 5s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   inside box: 977 650.0f>779.0f L3->L0
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=55 car 969 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   inside box: 977 650.0f>779.0f L3->L0
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=55 car 1005 waited 0s  333.0f>779.0f L0->L0  sig=null wrong=false root=junction wait
+   inside box: 977 650.0f>779.0f L3->L0
+   BLOCKED BY 923 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=22.0 v=2.2 merge=true
+
+t=55 car 1068 waited 5s  333.0f>779.0f L0->L0  sig=null wrong=false root=junction wait
+   inside box: 977 650.0f>779.0f L3->L0
+   BLOCKED BY 923 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=22.0 v=2.2 merge=true
+
+t=55 car 1080 waited 0s  333.0f>779.0f L0->L0  sig=null wrong=false root=junction wait
+   inside box: 977 650.0f>779.0f L3->L0
+   BLOCKED BY 923 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=22.0 v=2.2 merge=true
+
+t=60 car 923 waited 10s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=true dist=16.0 v=2.7 merge=true
+
+t=60 car 969 waited 5s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=true dist=16.0 v=2.7 merge=true
+
+t=60 car 1068 waited 10s  333.0f>779.0f L0->L0  sig=null wrong=false root=car-following
+   BLOCKED BY 923 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=17.1 v=0.0 merge=true
+
+t=60 car 1080 waited 5s  333.0f>779.0f L0->L0  sig=null wrong=false root=car-following
+   BLOCKED BY 923 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=17.1 v=0.0 merge=true
+
+t=60 car 1121 waited 0s  650.0f>779.0f L2->L0  sig=null wrong=true root=junction wait
+   BLOCKED BY 1005 333.0f>779.0f L0->L0  lv=51 mine=51 go=true dist=16.0 v=2.7 merge=true
+
+t=60 car 1411 waited 0s  333.0f>779.0f L0->L0  sig=null wrong=false root=car-following
+   BLOCKED BY 923 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=17.1 v=0.0 merge=true
+
+t=65 car 923 waited 15s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 1068 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=65 car 947 waited 15s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 1068 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=65 car 969 waited 10s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 1068 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=65 car 1003 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 1068 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=65 car 1043 waited 0s  650.0f>779.0f L3->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 1068 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true
+
+t=65 car 1068 waited 15s  333.0f>779.0f L0->L0  sig=null wrong=false root=junction wait
+   BLOCKED BY 923 650.0f>779.0f L3->L0  lv=51 mine=51 go=false dist=17.1 v=0.0 merge=true
+
+t=65 car 1121 waited 5s  650.0f>779.0f L2->L0  sig=null wrong=true root=junction wait
+   BLOCKED BY 1068 333.0f>779.0f L0->L0  lv=51 mine=51 go=false dist=17.4 v=0.0 merge=true

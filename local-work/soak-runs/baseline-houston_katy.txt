@@ -1,0 +1,6 @@
+houston_katy cars 968 done 4228 lc 7176 wrong 0 coll 0 box 0 stuck>2m 4 lost 73.6 veh-h  fastroads mean v 40 km/h  (21 s)
+  top blame car-following @ 125523526.0f 15% | junction wait @ 1196341588 10% | junction wait @ 1196341636 5% | car-following @ 48305531.0f 5% | junction wait @ 611503319 4%
+  stuck at [
+  [ 'red light @ 2654433333', 2 ],
+  [ 'junction wait @ 2654433434', 2 ]
+]
