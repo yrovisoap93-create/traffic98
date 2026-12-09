@@ -390,20 +390,60 @@ function distToNet(net, x, y) {
   }
   return best;
 }
+// Nearest map edge, with the edge itself: the width prior needs to know WHICH
+// roadbed the evidence landed on, not just how far away the nearest one is.
+function nearestEdge(net, x, y) {
+  let best = 1e9, be = null;
+  for (const e of net.list) {
+    const pts = e.pts;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const ax = pts[i][0], ay = pts[i][1], dx = pts[i + 1][0] - ax, dy = pts[i + 1][1] - ay;
+      const L2 = dx * dx + dy * dy || 1e-9;
+      let t = ((x - ax) * dx + (y - ay) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+      if (d < best) { best = d; be = e; }
+    }
+  }
+  return { d: best, e: be };
+}
+// --- map lane-width prior ---
+// OSM lane counts say how WIDE the roadbed the evidence must sit on is. Paint and car
+// tracks live ON a roadbed, so an unprojected evidence point further than half-width +
+// margin from the nearest edge's centerline belongs to some OTHER roadbed (parallel
+// service road, opposite deck, adjacent street). Plain distance-to-net can't see that:
+// a 12 m offset still "lands on" a map edge and passes the median gate.
+// Total lanes: the `lanes` tag (total or per-direction, inconsistent across feeds) or
+// nl per direction doubled; untagged edges fall back to a 2-lane guess.
+const LANE_W = 3.65;
+function edgeHalfWidth(e) {
+  const lanes = Math.max(e.lanes || 0, (e.nl || 1) * 2);
+  return Math.min(Math.max(lanes * LANE_W / 2, LANE_W / 2), 30);
+}
 // Evidence-on-map cost. VP-direction and motion-flow costs are symmetric across
 // road families: a 90-degree-off yaw can "match" the image VP via a different
 // map family (e.g. north-south streets beside an east-west deck). The decisive
 // term is WHERE the evidence is: paint midpoints and car track starts unproject
-// to ground positions that must lie ON the map edges being matched. Median over
-// paint+tracks is robust to a few glare blobs / stray blobs.
+// to ground positions that must lie ON the map edges being matched - on the RIGHT
+// roadbed, sized by the lane-width prior (residual medRes), not merely within
+// 15 m of any edge (med). Median over paint+tracks is robust to a few
+// glare blobs / stray blobs.
 function mapCost(pose, cam, net, segs, tracks, W, H, tol = 15) {
-  const ds = [];
-  for (const s of segs || []) { const g = unprojectGround(pose, cam, W, H, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2); if (g) ds.push(distToNet(net, g[0], g[1])); }
-  for (const t of tracks || []) { const g = unprojectGround(pose, cam, W, H, t.pts[0][0], t.pts[0][1]); if (g) ds.push(distToNet(net, g[0], g[1])); }
-  if (ds.length < 4) return { cost: 300, med: 1e9 };
-  ds.sort((a, b) => a - b);
-  const med = ds[ds.length >> 1];
-  return { cost: med <= tol ? 0 : (med - tol) * 8, med };
+  const ds = [], rs = [];
+  const push = (x, y) => {
+    const g = unprojectGround(pose, cam, W, H, x, y); if (!g) return;
+    const ne = nearestEdge(net, g[0], g[1]); if (!ne.e) return;
+    ds.push(ne.d);
+    rs.push(Math.max(0, ne.d - (edgeHalfWidth(ne.e) + 3)));
+  };
+  for (const s of segs || []) push((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2);
+  for (const t of tracks || []) push(t.pts[0][0], t.pts[0][1]);
+  if (ds.length < 4) return { cost: 300, med: 1e9, medRes: 1e9 };
+  ds.sort((a, b) => a - b); rs.sort((a, b) => a - b);
+  const med = ds[ds.length >> 1], medRes = rs[rs.length >> 1];
+  // position gate as before, plus the width prior as a soft cost: evidence off the
+  // roadbed it landed on means the pose put the camera somewhere else entirely.
+  const cost = (med <= tol ? 0 : (med - tol) * 8) + (medRes > 1 ? (medRes - 1) * 4 : 0);
+  return { cost, med, medRes };
 }
 function motionScore(pose, cam, W, H, fams, tracks) {
   if (!tracks.length) return 0;
@@ -439,7 +479,7 @@ function searchPoses(o) {
     const pose = { yaw: yi * Math.PI / 60, pitch: (2 + pi * 2) * Math.PI / 180, f: f0 * fk };
     const { cost, matched } = vpCost(pose, cam, W, H, fams, vps);
     const map = mapCost(pose, cam, net, segs, tracks, W, H);
-    res.push({ pose, cost: cost + map.cost, matched, mapMed: map.med });
+    res.push({ pose, cost: cost + map.cost, matched, mapMed: map.med, mapRes: map.medRes });
   }
   res.sort((a, b) => a.cost - b.cost);
   // basin clustering on (yaw 8 deg, pitch 4 deg)
@@ -461,4 +501,4 @@ function searchPoses(o) {
   return { fams, vps, basins: out };
 }
 
-module.exports = { pngDecode, paintMask, ransacSegs, thinLineFilter, parallelFamilies, motionVP, motionTracks, laneFamilies, vpClusters, vpCost, motionScore, mapCost, distToNet, searchPoses, project, unprojectGround, vpOf, basis };
+module.exports = { pngDecode, paintMask, ransacSegs, thinLineFilter, parallelFamilies, motionVP, motionTracks, laneFamilies, vpClusters, vpCost, motionScore, mapCost, distToNet, nearestEdge, edgeHalfWidth, searchPoses, project, unprojectGround, vpOf, basis };
