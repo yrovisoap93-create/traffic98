@@ -7,7 +7,7 @@ Server `sandbox/serve.js` on http://localhost:8098, up the whole session. Nothin
 
 | # | Task | Status |
 |---|---|---|
-| R2-T1 | LA 405 jam diagnosis + fix | DONE, committed `d4f69e8` — **with one regression flagged** (fairfax stuck 37→46; see below) |
+| R2-T1 | LA 405 jam diagnosis + fix | DONE then **REVERTED** (`73db9b0`, Justin's call) — fix preserved in history `d4f69e8` + proposal doc |
 | R2-T2 | Camera calibration check (Help calibrate, PTZ 2 views) | DONE in the browser, no code changes needed |
 | R2-T3 | This report | DONE |
 
@@ -33,16 +33,20 @@ Soak `lanesoak.js 600` (600 s, seed 1, 50 % rush), raw output in `local-work/soa
 - **fairfax_big trips the handoff "must not get worse" gate on the stuck metric (37 → 46).** Lost veh-h is
   flat and wrong-lane fell 3→1, so it reads as stuck cars being redistributed across signal nodes rather
   than net delay — but the cause (merge tie-break vs giveUp reroute) is NOT isolated. **UNVERIFIED.**
-  Decision needed from Justin: keep `d4f69e8` as-is, scope the fix to protect fairfax, or revert.
+- **Decision (Justin, 2026-12-09): revert.** Code reverted at `73db9b0`; the record docs and the proposal
+  (`proposals/la405-crossover.md`) were kept. After the revert `sandbox/net.js` is byte-identical to
+  pre-fix `7c1df13`, all three gates pass, and the la_405 soak reproduces the documented baseline exactly
+  (98 stuck, 132.3 veh-h, node 13330131851 back at 8 % of blame). The fix itself still lives in history
+  (`d4f69e8`) if it is ever re-scoped to protect fairfax.
 
-Gates on the committed net.js (pasted output):
+Gates on the reverted (current) net.js — re-run after `73db9b0` (pasted output):
 
 ```
 $ node test.js      → ALL PASS
 $ node edittest.js  → ALL PASS
 $ node osmtest.js   → ok   collisions 0
                       ok   crossing conflicts in a junction box 0
-                      ok   not gridlocked: 254 trips finished in the last 5 min
+                      ok   not gridlocked: 272 trips finished in the last 5 min
 ```
 
 ## R2-T2 — Help calibrate, PTZ with 2 views, on a real camera
@@ -84,8 +88,10 @@ Notes / observations (no code changed):
 
 ## Questions for Justin
 
-1. fairfax_big stuck 37→46 under `d4f69e8`: keep the commit as-is (trade-off documented), scope the
-   tie-break/giveUp so fairfax can't regress, or revert? (Cause of the fairfax shift not yet isolated.)
-2. Is "University Drive and Sager Avenue" actually a panning PTZ? If not, the swing detector false-positives
-   on the night feed and should probably require a larger frame delta before holding the overlay / re-aiming.
-3. Anything else from round 2 you want in before round 3 — or should round 3 be the weather/visibility work?
+1. ~~fairfax_big stuck 37→46 under `d4f69e8`: keep, scope, or revert?~~ **RESOLVED 2026-12-09: revert** — done, `73db9b0`.
+2. ~~Is "University Drive and Sager Avenue" actually a panning PTZ?~~ **DROPPED** — Justin can't identify that
+   camera among the list ("too many to sort through"). The swing detector's night-glare false-positive risk is
+   instead folded into the round-3 auto-calibration work as a robustness requirement.
+3. ~~Round 3 = weather/visibility or something else?~~ **RESOLVED: round 3 = camera auto-calibration** —
+   "get the cameras to auto calibrate their direction and project properly onto the road"
+   (Justin, 2026-12-09). Proposal: `proposals/auto-calibrate.md`.

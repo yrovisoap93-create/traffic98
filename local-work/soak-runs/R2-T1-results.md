@@ -28,6 +28,8 @@ Gates re-confirmed green on the fixed net.js: test.js / edittest.js / osmtest.js
 
 ## Status
 
-Fix is applied and committed (`sandbox/net.js`, `d4f69e8`) with the fairfax stuck trade-off documented here.
+Fix was committed (`sandbox/net.js`, `d4f69e8`) with the fairfax stuck trade-off documented here, then
+**reverted at `73db9b0`** on Justin's decision (2026-12-09) — net.js is byte-identical to pre-fix `7c1df13`
+again and the la_405 soak reproduces the baseline exactly (98 stuck, 132.3 veh-h). The fix diff survives in
+history (`d4f69e8`) and in `proposals/la405-crossover.md`.
 Raw output: `soak-runs/{baseline,postfix}-{la_405,houston_katy,fairfax_big}.txt`.
-Open decision (keep / scope / revert) is question 1 in `REPORT-R2.md`.
