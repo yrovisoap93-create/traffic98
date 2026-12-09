@@ -32,3 +32,11 @@
   once a minute, taken only when it clearly fits the paint better. Catches presets that come back slightly off and
   slow drift - both too small for the move detector (~1 deg). Gated in linecaltest.js: 1-2 m error -> ~0.2-0.3 m,
   a correct aim left untouched.
+
+### Manual view adjust (twinui.js)
+- "Adjust view..." panel: height / direction / tilt / roll / zoom sliders, the picture follows live while dragging
+  (coalesced to one rebuild per frame), saved on release. Steps 0.1 deg (0.5 zoom), readouts to 0.1.
+- A manually adjusted view is flagged `manual: true` - auto touch-up and auto-fit leave it alone. This replaced
+  the old drag-the-warp-dots editor, which lost drags and fought the touch-up.
+- Traffic-lines opacity slider (roads + lanes line-opacity): live on input, saved on change (twin:linesOp),
+  re-applied after style load. Fades the paint under the video when the lines clutter the picture.
