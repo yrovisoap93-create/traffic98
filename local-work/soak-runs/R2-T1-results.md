@@ -28,6 +28,6 @@ Gates re-confirmed green on the fixed net.js: test.js / edittest.js / osmtest.js
 
 ## Status
 
-Fix is applied in the working tree (`sandbox/net.js`, **uncommitted**). Not committed because fairfax trips the
-handoff regression gate. Decision needed: commit as-is (accept the fairfax stuck trade-off), scope/refine to protect
-fairfax, or revert. Raw output: `soak-runs/{baseline,postfix}-{la_405,houston_katy,fairfax_big}.txt`.
+Fix is applied and committed (`sandbox/net.js`, `d4f69e8`) with the fairfax stuck trade-off documented here.
+Raw output: `soak-runs/{baseline,postfix}-{la_405,houston_katy,fairfax_big}.txt`.
+Open decision (keep / scope / revert) is question 1 in `REPORT-R2.md`.
