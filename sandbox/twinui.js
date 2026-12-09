@@ -553,10 +553,6 @@ function warpGL() {
   return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op'), gain: u('gain') });
 }
 function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet's are only shown when s.show
-  if (!map.isStyleLoaded()) {   // style not up yet (page just opened): retry once instead of throwing
-    if (!buildProj.retry) { buildProj.retry = 1; map.once('idle', () => { buildProj.retry = 0; buildProj(s); }); }
-    return;
-  }
   const id = s === tw ? 'twProj' : s.layer;
   if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(id)) map.removeSource(id);
@@ -572,9 +568,16 @@ function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet'
   const Hi = V.Hi;   // row-major 3x3 -> GLSL column-major
   s.proj = { cv, ctx: cv.getContext('2d'), box, Hi: [Hi[0], Hi[3], Hi[6], Hi[1], Hi[4], Hi[7], Hi[2], Hi[5], Hi[8]], img: [V.W, V.H, V.cut], t: -1 };
   const ll = (x, y) => osmLonLat(A.proj, x, y);
-  map.addSource(id, { type: 'canvas', canvas: cv, animate: true,
-    coordinates: [ll(box[0], box[3]), ll(box[2], box[3]), ll(box[2], box[1]), ll(box[0], box[1])] });
-  map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } }, 'roads');
+  try {
+    map.addSource(id, { type: 'canvas', canvas: cv, animate: true,
+      coordinates: [ll(box[0], box[3]), ll(box[2], box[3]), ll(box[2], box[1]), ll(box[0], box[1])] });
+    map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } }, 'roads');
+  } catch (e) {
+    // style not up yet (page just opened): retry when the map next idles instead of throwing.
+    // NOTE: map.isStyleLoaded() must NOT be the gate - it stays false while aerial tiles load or after a pan,
+    // which would starve the overlay exactly when cameras are opened.
+    if (!buildProj.retry) { buildProj.retry = 1; map.once('idle', () => { buildProj.retry = 0; buildProj(s); }); }
+  }
 }
 function drawProj(s, v) {   // warp the current video frame onto s's ground picture (only when there is a new frame)
   const P = s.proj;
