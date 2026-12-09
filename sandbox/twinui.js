@@ -3,8 +3,8 @@
 //    where the middle of the picture lands, and types the height; position + height are then known, so only the aim
 //    and zoom are searched against the road paint in the aerial photo (linecal.js), a few seconds over the pool.
 //    Auto (one click, optional): watch
-//    the traffic ~45-90 s, then work out the camera (autocal.js, in a Web Worker). Then the map's road lines are drawn
-//    on the video with grab dots: drag a dot onto the real paint and the whole camera refits so every line follows.
+//    the traffic ~45-90 s, then work out the camera (autocal.js, in a Web Worker). The aim is then kept straight by
+//    hand if needed: Adjust view sliders bend it, Move on map relocates the camera and its warp points.
 //    Manual fallback: click a spot in the picture, then the same spot on the map; 4+ pairs (6 is better).
 // 2. The picture is warped onto the ground in its true place (WebGL, drawn under the roads and cars).
 // 3. Start twin: a car detector runs on the live picture in this browser (COCO-SSD, TensorFlow.js, nothing
@@ -24,7 +24,6 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
   <div class="btns" style="margin-top:4px">
     <button id="twHelp" title="Mark the camera on the map, where it looks and how high it is - the fastest, surest calibration">Help calibrate...</button>
     <button id="twAuto" title="Watch the traffic for about a minute and work out where the camera is looking">Auto calibrate</button>
-    <button id="twAlign" disabled title="Show the map's road lines on the video; drag a dot onto the real paint to line them up">Line up...</button>
     <button id="twMove" disabled title="Drag the camera spot and the warp points on the map itself to align the view by hand">Move on map...</button>
     <button id="twAdj" disabled title="Change the camera's own height, direction and tilt by hand - the picture follows live">Adjust view...</button>
     <button id="twCal" title="Match spots in the picture to the map by hand (fallback)">Points...</button>
@@ -40,21 +39,17 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
       <span id="twHelpSwBox" hidden>&nbsp;Views: <input type="number" id="twHelpSw" min="2" max="6" step="1" value="2" style="width:40px"></span></div>
     <div class="btns"><button id="twHelpPos">Camera spot</button><button id="twHelpDir">View direction</button><button id="twHelpGo" disabled>Calibrate</button><button id="twHelpX">Close</button></div>
   </div>
-  <div id="twAlignBox" hidden>
-    <p class="note">Drag a dot until its lines sit on the road paint in the video (lane lines, curbs, stop bars). Cyan = pinned; right-click a cyan dot to free it.</p>
-    <div class="btns"><button id="twPinClr">Reset dots</button><button id="twAlignDone">Done</button></div>
-  </div>
   <div id="twMoveBox" hidden>
     <p class="note">Drag the magenta marker to move the camera (its aim stays). Drag a cyan warp point to bend the view onto that spot on the map - the picture follows live, releasing saves.</p>
     <div class="btns"><button id="twMoveAdd" title="Then click the map where a feature you see in the video is">+ Add warp point</button><button id="twMoveAuto" title="Throw away the manual alignment and go back to what auto calibrate found">Back to auto</button><button id="twMoveDone">Done</button></div>
   </div>
   <div id="twAdjBox" hidden>
     <p class="note">The camera's own settings - move a slider and the picture on the map follows live. Height = how high the pole is; direction = which way it looks; tilt = down toward the road; zoom = how wide the view is.</p>
-    <div class="row"><label for="twAdjH">Height</label><input type="range" id="twAdjH" min="3" max="40" step="0.5" style="flex:1"><span class="note" id="twAdjHv" style="width:56px">10 m</span></div>
-    <div class="row"><label for="twAdjY">Direction</label><input type="range" id="twAdjY" min="0" max="359" step="1" style="flex:1"><span class="note" id="twAdjYv" style="width:56px">0&deg;</span></div>
-    <div class="row"><label for="twAdjP">Tilt / skew</label><input type="range" id="twAdjP" min="-10" max="80" step="0.5" style="flex:1"><span class="note" id="twAdjPv" style="width:56px">10&deg;</span></div>
-    <div class="row"><label for="twAdjR">Roll</label><input type="range" id="twAdjR" min="-30" max="30" step="1" style="flex:1"><span class="note" id="twAdjRv" style="width:56px">0&deg;</span></div>
-    <div class="row"><label for="twAdjF">Zoom</label><input type="range" id="twAdjF" min="15" max="100" step="1" style="flex:1"><span class="note" id="twAdjFv" style="width:56px">45&deg;</span></div>
+    <div class="row"><label for="twAdjH">Height</label><input type="range" id="twAdjH" min="3" max="40" step="0.1" style="flex:1"><span class="note" id="twAdjHv" style="width:56px">10 m</span></div>
+    <div class="row"><label for="twAdjY">Direction</label><input type="range" id="twAdjY" min="0" max="359" step="0.1" style="flex:1"><span class="note" id="twAdjYv" style="width:56px">0&deg;</span></div>
+    <div class="row"><label for="twAdjP">Tilt / skew</label><input type="range" id="twAdjP" min="-10" max="80" step="0.1" style="flex:1"><span class="note" id="twAdjPv" style="width:56px">10&deg;</span></div>
+    <div class="row"><label for="twAdjR">Roll</label><input type="range" id="twAdjR" min="-30" max="30" step="0.1" style="flex:1"><span class="note" id="twAdjRv" style="width:56px">0&deg;</span></div>
+    <div class="row"><label for="twAdjF">Zoom</label><input type="range" id="twAdjF" min="15" max="100" step="0.5" style="flex:1"><span class="note" id="twAdjFv" style="width:56px">45&deg;</span></div>
     <div class="btns"><button id="twAdjAuto" title="Go back to the calibration the machine found">Back to auto</button><button id="twAdjDone">Done</button></div>
   </div>
   <div id="twCalBox" hidden>
@@ -62,13 +57,15 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
     <div class="btns"><button id="twUndo">Undo point</button><button id="twClear">Clear all</button><button id="twDone">Done</button></div>
   </div>
   <div class="row" style="margin-top:4px"><label for="twOp">Video on map</label>
-    <input type="range" id="twOp" min="0" max="100" value="75" style="flex:1"></div>`);
+    <input type="range" id="twOp" min="0" max="100" value="75" style="flex:1"></div>
+  <div class="row" style="margin-top:4px"><label for="twLinesOp">Traffic lines</label>
+    <input type="range" id="twLinesOp" min="0" max="100" value="55" style="flex:1"><span class="note" id="twLinesOpv" style="width:36px">55%</span></div>`);
 $('camV').insertAdjacentHTML('afterend', '<canvas id="twOv" style="position:absolute;pointer-events:none"></canvas>');
 $('camV').parentElement.style.position = 'relative';
 
 let TW = null;            // running twin (twin.js state)
 const tw = { cam: null, pairs: [], pend: null, fit: null, view: null, calib: false, gl: null, model: null, dets: [], busy: false,
-  camP: null, autoP: null, pins: [], align: false, lines: [], dots: [], drag: null, run: 0,
+  camP: null, autoP: null, pins: [], lines: [], run: 0,
   views: [], vi: -1, ptz: newPtz(), move: false, marks: [], mdrag: null, madd: false, adj: false };
 function newPtz() { return { ref: null, base: 0, moving: 0, last: null, busy: false, held: null, touchT: 0 }; }
 const say = (s, m) => { if (s === tw) autoMsg(m); else s.msg = m; };
@@ -105,7 +102,7 @@ function calMsg() {
 }
 
 function refit() {
-  tw.camP = tw.autoP = null; tw.pins = []; showAlign(false);   // hand-clicked points replace the auto camera
+  tw.camP = tw.autoP = null; tw.pins = [];   // hand-clicked points replace the auto camera
   tw.fit = tw.pairs.length >= 4 ? fitHomography(tw.pairs) : null;
   if (tw.fit) {
     const r = vidRect();
@@ -151,7 +148,6 @@ function drawOverlay() {
     });
     if (tw.pend) { const [x, y] = P(...tw.pend); c.strokeStyle = '#f0f'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.stroke(); }
   }
-  if (tw.camP && tw.align) drawLines(c, P);
   if (tw.view && tw.view.cut > 0) { c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(0, 0, ov.width, r.oy + tw.view.cut * r.k); }
   for (const d of tw.dets) {
     const [x, y] = P(d.bx, d.by);
@@ -218,7 +214,7 @@ async function autoCal() {
   helpOpen(false);
   if (!camInArea(c)) return autoMsg('Auto calibrate needs this camera inside the simulated area: move the map over it, press "Simulate this view", then press Auto calibrate.');
   const run = ++tw.run, alive = () => tw.run === run && tw.cam === c;
-  stopTwin(); tw.calib = false; $('twCalBox').hidden = true; showAlign(false); moveOpen(false);
+  stopTwin(); tw.calib = false; $('twCalBox').hidden = true; moveOpen(false);
   tw.autoBusy = true; $('twAuto').textContent = 'Cancel';
   try {
     const res = await autoCalCore(c, $('camV'), alive, autoMsg, (b) => { tw.dets = b; }, (w) => { tw.worker = w; });
@@ -227,11 +223,9 @@ async function autoCal() {
     if (!res.r) { autoMsg('Not enough moving traffic was seen to work out the camera. Try again when the road is busier, or use Points... to calibrate by hand.'); return; }
     tw.pairs = []; tw.autoP = res.r.p; tw.pins = [];
     setCamModel(res.r.p, res.W, res.H);
-    pickDots();
-    showAlign(true);
     autoMsg(res.r.ambiguous || res.r.onLane < 0.8
-      ? `Not sure about this one (${Math.round(res.r.onLane * 100)}% of cars landed in a lane${res.r.ambiguous ? ', and another camera angle fits almost as well' : ''}). Check the lines against the road paint and drag dots to fix.`
-      : `Done: ${Math.round(res.r.onLane * 100)}% of ${res.r.cars} cars landed in a lane. If a line is off the paint, drag its dot onto it.`);
+      ? `Not sure about this one (${Math.round(res.r.onLane * 100)}% of cars landed in a lane${res.r.ambiguous ? ', and another camera angle fits almost as well' : ''}). Adjust view... to bend it onto the paint by hand.`
+      : `Done: ${Math.round(res.r.onLane * 100)}% of ${res.r.cars} cars landed in a lane. If the view is off, Adjust view... bends it by hand.`);
   } catch (err) { if (alive()) autoMsg('Auto calibrate failed: ' + err.message); }
   finally { if (tw.run === run) { tw.autoBusy = false; $('twAuto').textContent = 'Auto calibrate'; } }
 }
@@ -252,18 +246,18 @@ function setCamModel(p, W, H, save = true, s = tw) {
     s.ptz.ref = null;
     saveViews(s);
   }
-  if (s === tw) { $('twGo').disabled = !!TW; $('twAlign').disabled = false; $('twMove').disabled = false; $('twAdj').disabled = false; buildLines(); if (tw.move) moveDraw(); }
+  if (s === tw) { $('twGo').disabled = !!TW; $('twMove').disabled = false; $('twAdj').disabled = false; buildLines(); if (tw.move) moveDraw(); }
   buildProj(s);
 }
 function saveViews(s = tw) {
   if (!s.cam || s.vi < 0) return;
   const v = s.views[s.vi];   // top level = the view in use now (what older saves had), plus every known view
-  localStorage.setItem('twin:' + s.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: s.vi, swings: s.swings || null,
-    views: s.views.slice(-8).map((q) => ({ cam: q.cam, auto: q.auto, pins: q.pins, W: q.W, H: q.H, thumb: q.thumb, base: q.base, t: q.t })) }));
+  localStorage.setItem('twin:' + s.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: s.vi, manual: !!v.manual, swings: s.swings || null,
+    views: s.views.slice(-8).map((q) => ({ cam: q.cam, auto: q.auto, pins: q.pins, W: q.W, H: q.H, thumb: q.thumb, base: q.base, t: q.t, manual: !!q.manual })) }));
 }
 function loadCamModel(saved, s = tw) {
   s.swings = saved.swings || null;   // PTZ: the user's marked view centers [[lon, lat], ...]
-  s.views = saved.views && saved.views.length ? saved.views : [{ cam: saved.cam, auto: saved.auto, pins: saved.pins, W: saved.W, H: saved.H }];
+  s.views = saved.views && saved.views.length ? saved.views : [{ cam: saved.cam, auto: saved.auto, pins: saved.pins, W: saved.W, H: saved.H, manual: saved.manual }];
   s.vi = Math.min(s.views.length - 1, saved.vi == null ? 0 : saved.vi);
   useView(s.vi, false, s);
 }
@@ -274,17 +268,9 @@ function useView(i, save = true, s = tw) {   // switch to one of this camera's s
   s.pins = (saved.pins || []).map((q) => { const g = toXYp(q.ll[0], q.ll[1]); return { img: q.img, gnd: [g.x, g.y] }; });
   setCamModel(XY(saved.cam), saved.W, saved.H, save, s);
   if (!save) s.ptz.ref = saved.thumb ? thumbUnpack(saved.thumb) : null, s.ptz.base = saved.base || 0;
-  if (s === tw) { pickDots(); if (tw.move) moveMarks(); }   // a view switch brings its own pins: rebuild the map handles
+  if (s === tw) { if (tw.move) moveMarks(); }   // a view switch brings its own pins: rebuild the map handles
 }
 
-// ---------- line-up: the map's road lines drawn on the video, with grab dots ----------
-function showAlign(on) {
-  tw.align = !!(on && tw.camP); $('twAlignBox').hidden = !tw.align;
-  $('twOv').style.pointerEvents = tw.align ? 'auto' : 'none'; $('twOv').style.cursor = tw.align ? 'grab' : '';
-  if (tw.align) { tw.calib = false; $('twCalBox').hidden = true; moveOpen(false); adjOpen(false); $('cam').style.width = '660px'; fitOnScreen($('cam')); }
-  else if (!tw.calib) $('cam').style.width = '372px';
-}
-// curb lines (solid white), lane lines (dashed), center lines of two-way roads (yellow), in ground meters
 function buildLines() {
   tw.lines = [];
   const p = tw.camP; if (!p || !A || !A.net) return;
@@ -315,88 +301,11 @@ function buildLines() {
     out.push(ln.pts[ln.pts.length - 1]); ln.pts = out;
   }
 }
-// grab dots: junction centers and curb points near corners, spread over the picture (max 8), plus every pinned dot
-function pickDots() {
-  const p = tw.camP; tw.dots = tw.pins.map((q) => q.gnd);
-  if (!p || !tw.view) return;
-  const V = tw.view, cand = [];
-  for (const j of A.net.junctions || []) { const n = A.net.nodes[j]; if (n) cand.push([n.x, n.y]); }
-  for (const ln of tw.lines) if (ln.k === 'e') for (const i of [6, 15]) { if (ln.pts.length > 2 * i) cand.push(ln.pts[i], ln.pts[ln.pts.length - 1 - i]); }
-  const vis = cand.map((g) => ({ g, m: camProj(p, V.W, V.H, g[0], g[1], 0) }))
-    .filter(({ g, m }) => m && m.u > 15 && m.u < V.W - 15 && m.v > V.cut + 10 && m.v < V.H - 8 && Math.hypot(g[0] - p.x, g[1] - p.y) < 160);
-  const pick = tw.dots.map((g) => camProj(p, V.W, V.H, g[0], g[1], 0)).filter(Boolean);
-  while (tw.dots.length < 8 && vis.length) {
-    let bi = -1, bd = -1;
-    vis.forEach((c, i) => { const d = pick.length ? Math.min(...pick.map((q) => Math.hypot(q.u - c.m.u, q.v - c.m.v))) : c.m.v; if (d > bd) { bd = d; bi = i; } });
-    if (bd < 35) break;
-    const c = vis.splice(bi, 1)[0]; tw.dots.push(c.g); pick.push(c.m);
-  }
-}
-function drawLines(c, P) {
-  const p = tw.camP, V = tw.view; if (!p || !V) return;
-  const sty = { e: ['#fff', []], l: ['rgba(255,255,255,0.8)', [6, 6]], c: ['#ffd400', []] };
-  c.lineWidth = 1.5;
-  for (const ln of tw.lines) {
-    c.strokeStyle = sty[ln.k][0]; c.setLineDash(sty[ln.k][1]); c.beginPath();
-    let on = false;
-    for (const g of ln.pts) {
-      const m = Math.hypot(g[0] - p.x, g[1] - p.y) < 170 && camProj(p, V.W, V.H, g[0], g[1], 0);
-      if (!m || m.v < V.cut) { on = false; continue; }
-      const [x, y] = P(m.u, m.v);
-      if (on) c.lineTo(x, y); else c.moveTo(x, y);
-      on = true;
-    }
-    c.stroke();
-  }
-  c.setLineDash([]); c.lineWidth = 2;
-  for (const g of tw.dots) {
-    const m = camProj(p, V.W, V.H, g[0], g[1], 0); if (!m) continue;
-    const [x, y] = P(m.u, m.v), pinned = tw.pins.some((q) => q.gnd === g);
-    c.fillStyle = pinned ? '#00d5ff' : 'rgba(255,230,0,0.35)'; c.strokeStyle = pinned ? '#004455' : '#000';
-    c.beginPath(); c.arc(x, y, 7, 0, 7); c.fill(); c.stroke();
-    c.strokeStyle = pinned ? '#00d5ff' : '#ff0'; c.beginPath(); c.arc(x, y, 9, 0, 7); c.stroke();
-  }
-}
-const ovPx = (e) => { const r = vidRect(); return [(e.offsetX - r.ox) / r.k, (e.offsetY - r.oy) / r.k]; };
-function dotAt(e) {
-  const r = vidRect(), [u, v] = ovPx(e), p = tw.camP, V = tw.view;
-  let best = null, bd = 14 / r.k;
-  for (const g of tw.dots) { const m = camProj(p, V.W, V.H, g[0], g[1], 0); const d = m ? Math.hypot(m.u - u, m.v - v) : 1e9; if (d < bd) { bd = d; best = g; } }
-  return best;
-}
-function refitPins() {   // every fit starts from the auto camera, so the order the dots were dragged in doesn't matter
+function refitPins() {   // every fit starts from the auto camera, so the order the warp points were added doesn't matter
   const base = tw.autoP || tw.camP;
   return pinFit(base, tw.pins, tw.view.W, tw.view.H);
 }
-$('twOv').addEventListener('pointerdown', (e) => {
-  if (!tw.align || e.button !== 0) return;
-  const g = dotAt(e); if (!g) return;
-  e.preventDefault(); $('twOv').setPointerCapture(e.pointerId); $('twOv').style.cursor = 'grabbing';
-  tw.pins = tw.pins.filter((q) => q.gnd !== g);
-  tw.drag = { g, pin: { gnd: g, img: ovPx(e) } };
-  tw.pins.push(tw.drag.pin);
-});
-$('twOv').addEventListener('pointermove', (e) => {
-  if (tw.drag) { tw.drag.pin.img = ovPx(e); tw.camP = refitPins(); }   // ~2 ms: the lines follow the mouse
-  else if (tw.align) $('twOv').style.cursor = dotAt(e) ? 'grab' : 'default';
-});
-$('twOv').addEventListener('pointerup', () => {
-  if (!tw.drag) return;
-  tw.drag = null; $('twOv').style.cursor = 'grab';
-  setCamModel(tw.camP, tw.view.W, tw.view.H);   // rebuild the ground picture + save
-  autoMsg(`Lined up with ${tw.pins.length} pinned dot${tw.pins.length === 1 ? '' : 's'}. Saved for this camera.`);
-});
-$('twOv').addEventListener('contextmenu', (e) => {
-  if (!tw.align) return;
-  e.preventDefault();
-  const g = dotAt(e); if (!g || !tw.pins.some((q) => q.gnd === g)) return;
-  tw.pins = tw.pins.filter((q) => q.gnd !== g);
-  setCamModel(refitPins(), tw.view.W, tw.view.H);
-});
 $('twAuto').onclick = () => (tw.autoBusy ? (cancelAuto(), autoMsg('Auto calibrate cancelled.')) : autoCal());
-$('twAlign').onclick = () => showAlign(!tw.align);
-$('twAlignDone').onclick = () => showAlign(false);
-$('twPinClr').onclick = () => { if (!tw.autoP) return; tw.pins = []; setCamModel(tw.autoP, tw.view.W, tw.view.H); pickDots(); autoMsg('Back to the auto calibration.'); };
 
 // ---------- move on map: drag the camera spot and the warp points on the map itself ----------
 // The manual fallback for when the picture will not sit right: grab the camera marker to place the pole
@@ -437,6 +346,7 @@ function moveDragMove(kind, i, mk) {
 function moveDragEnd(kind) {
   tw.mdrag = null;
   if (!tw.move || !tw.camP) return;
+  const v = tw.views[tw.vi]; if (v) v.manual = true;
   setCamModel(tw.camP, tw.view.W, tw.view.H, true);   // rebuild the ground picture + save
   moveDraw();
   autoMsg(kind === 'cam'
@@ -468,7 +378,7 @@ function seedWarpPins(n = 4) {   // move mode needs warp points to bend the view
     .filter(({ g, m }) => m && m.u > 25 && m.u < V.W - 25 && m.v > V.cut + 12 && m.v < V.H - 12 && Math.hypot(g[0] - p.x, g[1] - p.y) < 160);
   tw.pins = [];
   const pick = [];
-  while (tw.pins.length < n && vis.length) {   // spread over the picture, same rule as pickDots
+  while (tw.pins.length < n && vis.length) {   // spread over the picture: take the most isolated candidate each time
     let bi = -1, bd = -1;
     vis.forEach((c, i) => { const d = pick.length ? Math.min(...pick.map((q) => Math.hypot(q.u - c.m.u, q.v - c.m.v))) : c.m.v; if (d > bd) { bd = d; bi = i; } });
     if (bd < 45) break;
@@ -481,6 +391,7 @@ function twMoveClick(e) {   // "+ Add warp point": the next map click plants one
   const g = toXYp(e.lngLat.lng, e.lngLat.lat);
   const m = camProj(tw.camP, tw.view.W, tw.view.H, g.x, g.y, 0);
   if (!m) { autoMsg('That spot is outside the camera view - pick somewhere you can see in the video.'); return; }
+  const v = tw.views[tw.vi]; if (v) v.manual = true;
   tw.pins.push({ gnd: [g.x, g.y], img: [m.u, m.v] });
   setCamModel(tw.camP, tw.view.W, tw.view.H);
   moveMarks();
@@ -488,6 +399,7 @@ function twMoveClick(e) {   // "+ Add warp point": the next map click plants one
 }
 function movePinRemove(i) {
   if (!tw.move || !tw.pins[i]) return;
+  const v = tw.views[tw.vi]; if (v) v.manual = true;
   tw.pins.splice(i, 1);
   setCamModel(tw.autoP ? refitPins() : tw.camP, tw.view.W, tw.view.H);
   moveMarks();
@@ -520,7 +432,6 @@ function moveOpen(on) {
   if (!tw.move) { tw.madd = false; $('twMoveAdd').textContent = '+ Add warp point'; $('twMoveAdd').classList.remove('armed'); map.off('click', twMoveClick); moveClear(); return; }
   helpOpen(false);
   if (tw.calib) { tw.calib = false; $('twCalBox').hidden = true; }
-  showAlign(false);
   if (!tw.pins.length) { seedWarpPins(); if (tw.pins.length) setCamModel(tw.camP, tw.view.W, tw.view.H); }   // auto/help calibrate leaves no warp points: plant some so there is something to bend the view with
   map.on('click', twMoveClick);
   moveMarks();
@@ -531,20 +442,20 @@ function moveOpen(on) {
 $('twMove').onclick = () => moveOpen(!tw.move);
 $('twMoveDone').onclick = () => moveOpen(false);
 $('twMoveAdd').onclick = () => { tw.madd = !tw.madd; $('twMoveAdd').textContent = tw.madd ? 'Click the map...' : '+ Add warp point'; $('twMoveAdd').classList.toggle('armed', tw.madd); autoMsg(tw.madd ? 'Add warp point armed - click the map where a feature you see in the video is.' : 'Add warp point off.'); };
-$('twMoveAuto').onclick = () => { if (!tw.autoP) return; tw.pins = []; setCamModel(tw.autoP, tw.view.W, tw.view.H); pickDots(); seedWarpPins(); moveMarks(); autoMsg('Back to the auto calibration, with fresh warp points.'); };
+$('twMoveAuto').onclick = () => { if (!tw.autoP) return; const v = tw.views[tw.vi]; if (v) v.manual = false; tw.pins = []; setCamModel(tw.autoP, tw.view.W, tw.view.H); seedWarpPins(); moveMarks(); autoMsg('Back to the auto calibration, with fresh warp points.'); };
 
 // ---------- adjust view: the camera's own parameters, by hand ----------
 // Direction is a compass bearing (0 = north); the model's yaw is atan2(dy, dx) in ground metres (+y = north), so bearing = 90 - yaw.
 const ADJ = {
   h: { el: 'twAdjH', lab: 'twAdjHv', get: (p) => p.h, set: (p, v) => { p.h = v; }, fmt: (v) => v.toFixed(1) + ' m' },
   yaw: { el: 'twAdjY', lab: 'twAdjYv', get: (p) => (90 - (p.yaw * 180) / Math.PI + 360) % 360,
-    set: (p, v) => { p.yaw = ((90 - v) * Math.PI) / 180; }, fmt: (v) => Math.round(v) + '\u00b0' },
+    set: (p, v) => { p.yaw = ((90 - v) * Math.PI) / 180; }, fmt: (v) => v.toFixed(1) + '°' },
   pitch: { el: 'twAdjP', lab: 'twAdjPv', get: (p) => (p.pitch * 180) / Math.PI,
-    set: (p, v) => { p.pitch = (v * Math.PI) / 180; }, fmt: (v) => v.toFixed(1) + '\u00b0' },
+    set: (p, v) => { p.pitch = (v * Math.PI) / 180; }, fmt: (v) => v.toFixed(1) + '°' },
   roll: { el: 'twAdjR', lab: 'twAdjRv', get: (p) => ((p.roll || 0) * 180) / Math.PI,
-    set: (p, v) => { p.roll = (v * Math.PI) / 180; }, fmt: (v) => Math.round(v) + '\u00b0' },
+    set: (p, v) => { p.roll = (v * Math.PI) / 180; }, fmt: (v) => v.toFixed(1) + '°' },
   fov: { el: 'twAdjF', lab: 'twAdjFv', get: (p, V) => (2 * Math.atan(V.W / 2 / p.f) * 180) / Math.PI,
-    set: (p, v, V) => { p.f = V.W / 2 / Math.tan((v * Math.PI) / 360); }, fmt: (v) => Math.round(v) + '\u00b0' },
+    set: (p, v, V) => { p.f = V.W / 2 / Math.tan((v * Math.PI) / 360); }, fmt: (v) => v.toFixed(1) + '°' },
 };
 let adjPend = false;
 function adjSync() {   // sliders <- current pose
@@ -556,11 +467,11 @@ function adjOpen(on) {
   if (!tw.adj) return;
   helpOpen(false); moveOpen(false);
   if (tw.calib) { tw.calib = false; $('twCalBox').hidden = true; }
-  showAlign(false);
   adjSync();
 }
 function adjApply(save) {   // sliders -> pose -> live rebuild (coalesced to one per frame while dragging)
   const p = tw.camP, V = tw.view; if (!tw.adj || !p || !V) return;
+  const v = tw.views[tw.vi]; if (v) v.manual = true;   // hand-set aim: the auto touch-up must never overwrite it
   for (const k in ADJ) { const a = ADJ[k], v = +$(a.el).value; a.set(p, v, V); $(a.lab).textContent = a.fmt(v); }
   if (save) { setCamModel(p, V.W, V.H, true); return; }
   if (adjPend) return;
@@ -569,10 +480,27 @@ function adjApply(save) {   // sliders -> pose -> live rebuild (coalesced to one
 }
 $('twAdj').onclick = () => adjOpen(!tw.adj);
 $('twAdjDone').onclick = () => adjOpen(false);
-$('twAdjAuto').onclick = () => { if (!tw.autoP) return; setCamModel(tw.autoP, tw.view.W, tw.view.H); adjSync(); autoMsg('Back to the calibration the machine found.'); };
+$('twAdjAuto').onclick = () => { if (!tw.autoP) return; const v = tw.views[tw.vi]; if (v) v.manual = false; setCamModel(tw.autoP, tw.view.W, tw.view.H); adjSync(); autoMsg('Back to the calibration the machine found.'); };
 for (const k in ADJ) {
   $(ADJ[k].el).addEventListener('input', () => adjApply(false));
   $(ADJ[k].el).addEventListener('change', () => adjApply(true));
+}
+
+// ---------- traffic line opacity: the drawn roads/lanes sit on top of the camera's video; fade them out of the way ----------
+function linesOpApply(save) {
+  const v = +$('twLinesOp').value / 100;
+  $('twLinesOpv').textContent = Math.round(v * 100) + '%';
+  if (map.getLayer('roads')) map.setPaintProperty('roads', 'line-opacity', v);
+  if (map.getLayer('lanes')) map.setPaintProperty('lanes', 'line-opacity', v);
+  if (save) localStorage.setItem('twin:linesOp', String(v));
+}
+$('twLinesOp').addEventListener('input', () => linesOpApply(false));
+$('twLinesOp').addEventListener('change', () => linesOpApply(true));
+{   // restore the saved fade; the line layers only exist once the style has loaded, so apply then
+  const saved = localStorage.getItem('twin:linesOp');
+  if (saved != null && +saved >= 0 && +saved <= 1) $('twLinesOp').value = String(Math.round(+saved * 100));
+  $('twLinesOpv').textContent = $('twLinesOp').value + '%';
+  mapReady.then(() => linesOpApply(false));
 }
 
 // ---------- the picture laid on the ground (WebGL warp into a MapLibre canvas source) ----------
@@ -831,7 +759,7 @@ function holdView(on, s = tw) {   // the camera is moving: no ground picture, no
 }
 async function ptzTick(s = tw) {
   const P = s.ptz;
-  if (!s.cam || !s.camP || P.busy || P.gaveUp || s.autoBusy || (s === tw && (tw.drag || tw.calib)) || document.hidden) return;
+  if (!s.cam || !s.camP || P.busy || P.gaveUp || s.autoBusy || (s === tw && (tw.calib || tw.adj || tw.move)) || document.hidden) return;
   const fr = grabFrame(s); if (!fr) return;
   const th = thumbOf(fr.rgba, fr.W, fr.H, fr.top);
   if (!P.ref) {   // fingerprint of this view; how well it matches itself a few seconds later = the "same view" level
@@ -864,6 +792,8 @@ async function ptzTick(s = tw) {
   try { await reAim(fr, th, s); } finally { P.busy = false; }
 }
 async function touchUp(s, fr) {   // small aim correction on a steady view; kept only if the paint clearly agrees
+  const v0 = s.views[s.vi];
+  if (v0 && v0.manual) return;   // an aim set by hand belongs to the user: the machine never corrects it away
   const cam = s.cam, p = s.camP, vi = s.vi;
   let G; try { G = await groundFor(cam, p); } catch (err) { return; }
   const res = await ptzCall({ type: 'touch', G, rgba: fr.rgba, W: fr.W, H: fr.H, top: fr.top, p: scaleCam(p, fr.k) });
@@ -873,7 +803,6 @@ async function touchUp(s, fr) {   // small aim correction on a steady view; kept
   const v = s.views[s.vi], keep = v && { thumb: v.thumb, base: v.base };
   setCamModel(q, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k), true, s);
   if (keep) { Object.assign(s.views[s.vi], keep); s.ptz.ref = keep.thumb ? thumbUnpack(keep.thumb) : null; s.ptz.base = keep.base || 0; saveViews(s); }
-  if (s === tw) { pickDots(); if (tw.align) buildLines(); }
   say(s, `Touched up the aim from the road paint (heading ${dy.toFixed(1)} deg, tilt ${dp.toFixed(1)} deg, zoom ${dz.toFixed(0)}%).`);
 }
 function knownView(th, skip = -1, s = tw) {   // best-matching saved view of this camera, or -1
@@ -907,7 +836,7 @@ async function reAim(fr, th, s = tw) {
   // 2. re-aim from the road paint: position and height kept, aim searched all the way round (split over the pool)
   say(s, `The camera moved to a new view. Re-aiming from the road paint and curbs in the aerial photo (${POOL.n} threads)...`);
   const cam = s.cam, p = s.camP;
-  const fail = (m) => { P.gaveUp = true; say(s, 'Could not re-aim: ' + m + '. Drag the dots (Line up...) or press Auto calibrate.'); };
+  const fail = (m) => { P.gaveUp = true; say(s, 'Could not re-aim: ' + m + '. Press Auto calibrate, or Adjust view... to set it by hand.'); };
   let G;
   try { G = await groundFor(cam, p); } catch (err) { return fail(err.message); }
   if (s.cam !== cam) return;
@@ -922,16 +851,16 @@ async function reAim(fr, th, s = tw) {
   const r = res.r, q = scaleCam(r.p, 1 / fr.k);
   P.prev = s.vi; s.vi = -1; s.pins = []; s.autoP = q;
   setCamModel(q, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k), true, s); pinView(th, s); P.touchT = Date.now();
-  if (r.fit < 0.35) {   // not confident: new view entry, shown for dragging, twin not restarted
-    say(s, `The camera moved and the road paint doesn't line up well enough to re-aim by itself (${Math.round(r.fit * 100)}% of the paint matched). Drag the dots onto the paint, or press Auto calibrate.`);
-    if (win) { pickDots(); showAlign(true); $('twPtzBox').hidden = false; }
+  if (r.fit < 0.35) {   // not confident: new view entry; the user bends it by hand (Adjust view...), twin not restarted
+    say(s, `The camera moved and the road paint doesn't line up well enough to re-aim by itself (${Math.round(r.fit * 100)}% of the paint matched). Adjust view... to bend it onto the paint, or press Auto calibrate.`);
+    if (win) { $('twPtzBox').hidden = false; }
     if (P.held) P.held.twin = false;
     holdView(false, s);
     return;
   }
-  if (win) { pickDots(); $('twPtzBox').hidden = false; }
+  if (win) { $('twPtzBox').hidden = false; }
   holdView(false, s);
-  say(s, `Re-aimed from the road paint: ${Math.round(r.fit * 100)}% of the paint lines up. Saved as a new view for this camera. If a line is off, Line up... and drag its dot.`);
+  say(s, `Re-aimed from the road paint: ${Math.round(r.fit * 100)}% of the paint lines up. Saved as a new view for this camera. If it is off, Adjust view... bends it by hand.`);
 }
 $('twUndoAim').onclick = () => {
   const P = tw.ptz; if (P.prev == null || !tw.views[P.prev]) return;
@@ -968,7 +897,7 @@ function helpOpen(on) {
     tw.help = { mode: 'pos', pos: [tw.cam.lon, tw.cam.lat], aims: [] };
     $('twHelpPtz').checked = !!(tw.swings && tw.swings.length > 1);
     if (tw.swings && tw.swings.length > 1) $('twHelpSw').value = tw.swings.length;
-    tw.calib = false; $('twCalBox').hidden = true; showAlign(false); moveOpen(false); adjOpen(false);
+    tw.calib = false; $('twCalBox').hidden = true; moveOpen(false); adjOpen(false);
     // zoom in on the camera, off to the side of its window, so the pole and the road it watches are clickable
     const r = $('cam').getBoundingClientRect(), mc = map.getCanvas().getBoundingClientRect(), left = r.left + r.width / 2 > mc.left + mc.width / 2;
     const pos = tw.help.pos;   // (after the window's own fly-to the camera, which this replaces)
@@ -1016,10 +945,10 @@ async function helpFit() {
     tw.swings = aims.length > 1 ? aims : null;
     setCamModel(q, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k));
     pinView(thumbOf(fr.rgba, fr.W, fr.H, fr.top));
-    helpOpen(false); pickDots(); showAlign(true);
+    helpOpen(false);
     autoMsg((aims.length > 1 ? `PTZ with ${aims.length} views marked; when it swings, it re-aims around those first. ` : '') +
       `Calibrated from your marks: ${Math.round(r.fit * 100)}% of the road paint lines up (height ${q.h.toFixed(0)} m, ` +
-      `${(2 * Math.atan(fr.W / 2 / r.p.f) / D).toFixed(0)} deg wide view).` + (r.fit < 0.35 ? ' Not a clear match - drag the dots onto the paint, or re-mark and try again.' : ' If a line is off the paint, drag its dot onto it.'));
+      `${(2 * Math.atan(fr.W / 2 / r.p.f) / D).toFixed(0)} deg wide view).` + (r.fit < 0.35 ? ' Not a clear match - re-mark and try again, or Adjust view... to bend it by hand.' : ' If the view is off the paint, Adjust view... bends it by hand.'));
   } catch (err) { if (alive()) helpMsg('Could not line it up: ' + err.message); }
   finally { if (tw.help === h) { h.busy = false; helpMsg(); } }
 }
@@ -1053,7 +982,7 @@ function ensureCamArea(c) {   // clicking a camera should give you its roads AND
 }
 async function autoChain(c) {
   const run = ++tw.run, alive = () => tw.run === run && tw.cam === c;
-  stopTwin(); helpOpen(false); showAlign(false); tw.calib = false; $('twCalBox').hidden = true;
+  stopTwin(); helpOpen(false); tw.calib = false; $('twCalBox').hidden = true;
   const step = (m) => { if (alive()) autoMsg(m); };
   // C1: the roads around the camera, without asking
   if (!A || !A.net || !camInArea(c)) {
@@ -1098,8 +1027,7 @@ async function autoChain(c) {
     tw.pairs = []; tw.pins = []; tw.autoP = p; tw.views = []; tw.vi = -1; tw.ptz = newPtz();
     setCamModel(p, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k));
     pinView(thumbOf(fr.rgba, fr.W, fr.H, fr.top));
-    pickDots(); showAlign(true);
-    autoMsg(`Auto-calibrated from the road paint: ${Math.round(best.r.fit * 100)}% of the paint lines up. Overlay is on and saved for this camera - drag a dot if a line still looks off.`);
+    autoMsg(`Auto-calibrated from the road paint: ${Math.round(best.r.fit * 100)}% of the paint lines up. Overlay is on and saved for this camera - Adjust view... if it still looks off.`);
     return;
   }
   // step 2: the paint did not agree enough - watch traffic for cars (slower; needs cars in the picture)
@@ -1111,7 +1039,7 @@ async function autoChain(c) {
 function twinOpenCam(c) {   // called by openCam: load this camera's saved calibration, or ask for help
   cancelAuto(); autoMsg(''); helpOpen(false);
   stopTwin(); tw.cam = c; tw.pairs = []; tw.pend = null; tw.fit = null; tw.view = null; tw.calib = false;
-  tw.camP = tw.autoP = null; tw.pins = []; tw.dots = []; tw.lines = []; showAlign(false); $('twAlign').disabled = true;
+  tw.camP = tw.autoP = null; tw.pins = []; tw.lines = [];
   $('twMove').disabled = true; moveOpen(false);
   $('twAdj').disabled = true; adjOpen(false);
   tw.views = []; tw.vi = -1; tw.swings = null; tw.ptz = newPtz(); $('twPtzBox').hidden = true;
@@ -1136,10 +1064,10 @@ function twinOpenCam(c) {   // called by openCam: load this camera's saved calib
   if (tw.pairs.length >= 4) { if (v.videoWidth) refit(); else v.addEventListener('loadedmetadata', refit, { once: true }); }
   else { drawCalPts(); buildProj(); $('twGo').disabled = true; }
 }
-function twinCloseCam() { cancelAuto(); helpOpen(false); showAlign(false); moveOpen(false); adjOpen(false); $('twMove').disabled = true; $('twAdj').disabled = true; tw.camP = null; stopTwin(); tw.cam = null; tw.view = null; buildProj(); map.getSource('twPts').setData(FC([])); }
+function twinCloseCam() { cancelAuto(); helpOpen(false); moveOpen(false); adjOpen(false); $('twMove').disabled = true; $('twAdj').disabled = true; tw.camP = null; stopTwin(); tw.cam = null; tw.view = null; buildProj(); map.getSource('twPts').setData(FC([])); }
 $('twCal').onclick = () => {
   tw.calib = !tw.calib; if (tw.calib) { helpOpen(false); moveOpen(false); } $('twCalBox').hidden = !tw.calib;
-  if (tw.calib) { showAlign(false); $('cam').style.width = '660px'; fitOnScreen($('cam')); stopTwin(); calMsg(); }
+  if (tw.calib) { $('cam').style.width = '660px'; fitOnScreen($('cam')); stopTwin(); calMsg(); }
   else $('cam').style.width = '372px';
 };
 $('twDone').onclick = () => { tw.calib = false; $('twCalBox').hidden = true; $('cam').style.width = '372px'; };
