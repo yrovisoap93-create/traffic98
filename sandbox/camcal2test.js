@@ -56,7 +56,7 @@ console.log('  track dirs:', tracks.map(t => `(${(Math.atan2(t.dir[1], t.dir[0])
 const t0 = Date.now();
 const { fams, vps, basins } = C2.searchPoses({ net, cam, W, H, segs, tracks });
 console.log('stage1: fams', fams.map(f => (f.ang * 180 / Math.PI).toFixed(0)).join(','), ' vp clusters', vps.length, ` (${Date.now() - t0}ms)`);
-for (const b of basins) console.log(`  basin yaw=${b.yawDeg.toFixed(0).padStart(3)} pitch=${b.pitchDeg.toFixed(0).padStart(2)} cost=${b.cost.toFixed(0).padStart(5)} vpMatch=${b.matched} motion=${b.motion.toFixed(2)} ${b.pass ? 'PASS' : 'fail'}`);
+for (const b of basins) console.log(`  basin yaw=${b.yawDeg.toFixed(0).padStart(3)} pitch=${b.pitchDeg.toFixed(0).padStart(2)} cost=${b.cost.toFixed(0).padStart(5)} vpMatch=${b.matched} motion=${b.motion.toFixed(2)} mapMed=${(b.mapMed === undefined ? -1 : b.mapMed).toFixed(1)} ${b.pass ? 'PASS' : 'fail'}`);
 
 let fail = 0;
 const check = (ok, msg) => { console.log((ok ? 'ok   ' : 'FAIL ') + msg); if (!ok) fail++; };

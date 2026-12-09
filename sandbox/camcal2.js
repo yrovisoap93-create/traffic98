@@ -274,7 +274,8 @@ function motionTracks(frames, dtMs) {
     for (let i = 1; i < t.pts.length; i++) v.push([(t.pts[i][0] - t.pts[i - 1][0]) / dt, (t.pts[i][1] - t.pts[i - 1][1]) / dt]);
     const mv = v.reduce((a, p) => [a[0] + p[0], a[1] + p[1]], [0, 0]);
     const sp = Math.hypot(mv[0], mv[1]) / v.length;
-    if (sp > 6) out.push({ pts: t.pts, dir: [mv[0] / sp, mv[1] / sp], speed: sp });
+    const mm = Math.hypot(mv[0], mv[1]) || 1e-9;
+    if (sp > 6) out.push({ pts: t.pts, dir: [mv[0] / mm, mv[1] / mm], speed: sp });
   }
   return out;
 }
@@ -374,6 +375,36 @@ function vpCost(pose, cam, W, H, fams, vps) {
   }
   return { cost, matched };
 }
+// Distance from a ground point to the nearest map edge (point-to-polyline).
+function distToNet(net, x, y) {
+  let best = 1e9;
+  for (const e of net.list) {
+    const pts = e.pts;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const ax = pts[i][0], ay = pts[i][1], dx = pts[i + 1][0] - ax, dy = pts[i + 1][1] - ay;
+      const L2 = dx * dx + dy * dy || 1e-9;
+      let t = ((x - ax) * dx + (y - ay) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+// Evidence-on-map cost. VP-direction and motion-flow costs are symmetric across
+// road families: a 90-degree-off yaw can "match" the image VP via a different
+// map family (e.g. north-south streets beside an east-west deck). The decisive
+// term is WHERE the evidence is: paint midpoints and car track starts unproject
+// to ground positions that must lie ON the map edges being matched. Median over
+// paint+tracks is robust to a few glare blobs / stray blobs.
+function mapCost(pose, cam, net, segs, tracks, W, H, tol = 15) {
+  const ds = [];
+  for (const s of segs || []) { const g = unprojectGround(pose, cam, W, H, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2); if (g) ds.push(distToNet(net, g[0], g[1])); }
+  for (const t of tracks || []) { const g = unprojectGround(pose, cam, W, H, t.pts[0][0], t.pts[0][1]); if (g) ds.push(distToNet(net, g[0], g[1])); }
+  if (ds.length < 4) return { cost: 300, med: 1e9 };
+  ds.sort((a, b) => a - b);
+  const med = ds[ds.length >> 1];
+  return { cost: med <= tol ? 0 : (med - tol) * 8, med };
+}
 function motionScore(pose, cam, W, H, fams, tracks) {
   if (!tracks.length) return 0;
   const cos = [];
@@ -407,7 +438,8 @@ function searchPoses(o) {
   for (let yi = 0; yi < 60; yi++) for (let pi = 0; pi < 10; pi++) for (const fk of [0.85, 0.95, 1.05, 1.15]) {
     const pose = { yaw: yi * Math.PI / 60, pitch: (2 + pi * 2) * Math.PI / 180, f: f0 * fk };
     const { cost, matched } = vpCost(pose, cam, W, H, fams, vps);
-    res.push({ pose, cost, matched });
+    const map = mapCost(pose, cam, net, segs, tracks, W, H);
+    res.push({ pose, cost: cost + map.cost, matched, mapMed: map.med });
   }
   res.sort((a, b) => a.cost - b.cost);
   // basin clustering on (yaw 8 deg, pitch 4 deg)
@@ -424,9 +456,9 @@ function searchPoses(o) {
   for (const b of basins.slice(0, 8)) {
     const pose = b.best.pose;
     const mc = motionScore(pose, cam, W, H, fams, tracks);
-    out.push({ ...b.best, yawDeg: pose.yaw * 180 / Math.PI, pitchDeg: pose.pitch * 180 / Math.PI, motion: mc, pass: mc > 0.45 });
+    out.push({ ...b.best, yawDeg: pose.yaw * 180 / Math.PI, pitchDeg: pose.pitch * 180 / Math.PI, motion: mc, pass: mc > 0.45 && b.best.mapMed <= 15 });
   }
   return { fams, vps, basins: out };
 }
 
-module.exports = { pngDecode, paintMask, ransacSegs, thinLineFilter, parallelFamilies, motionVP, motionTracks, laneFamilies, vpClusters, vpCost, motionScore, searchPoses, project, unprojectGround, vpOf, basis };
+module.exports = { pngDecode, paintMask, ransacSegs, thinLineFilter, parallelFamilies, motionVP, motionTracks, laneFamilies, vpClusters, vpCost, motionScore, mapCost, distToNet, searchPoses, project, unprojectGround, vpOf, basis };
