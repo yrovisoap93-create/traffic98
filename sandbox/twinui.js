@@ -815,6 +815,60 @@ $('twHelpPtz').onchange = $('twHelpSw').onchange = () => { const h = tw.help; if
 $('twHelpGo').onclick = () => helpFit();
 $('twHelpX').onclick = () => helpOpen(false);
 
+// ---------- click -> overlay: the automatic chain for an uncalibrated camera ----------
+// Open a camera with no saved calibration and it calibrates itself: the roads around it get loaded if they
+// are not, the road paint is lined up from the aerial photo (seconds; retroreflective paint reads at night
+// too), and only when the paint does not agree enough does it fall back to watching cars in the traffic.
+// The confident answer is applied, saved as this camera's calibration and overlaid on the map - no clicks,
+// no dots. Help calibrate stays as the manual path if the chain cannot settle one.
+function bboxAroundCam(c) {
+  return [c.lat - 0.006, c.lon - 0.008, c.lat + 0.006, c.lon + 0.008].map((v) => +v.toFixed(4));
+}
+async function autoChain(c) {
+  const run = ++tw.run, alive = () => tw.run === run && tw.cam === c;
+  stopTwin(); helpOpen(false); showAlign(false); tw.calib = false; $('twCalBox').hidden = true;
+  const step = (m) => { if (alive()) autoMsg(m); };
+  // C1: the roads around the camera, without asking
+  if (!A || !A.net || !camInArea(c)) {
+    step('Auto-calibrating: loading the roads around this camera from OpenStreetMap...');
+    const ok = await loadBox(bboxAroundCam(c), c.name);
+    if (!alive()) return;
+    if (!ok || !camInArea(c)) { helpOpen(true); return autoMsg('Auto-calibrating: could not load the roads around this camera - use Help calibrate to mark it instead.'); }
+  }
+  const g = toXYp(c.lon, c.lat);
+  if (!A.net.list.some((e) => e.pts.some(([x, y]) => Math.hypot(x - g.x, y - g.y) < LC.R))) { helpOpen(true); return autoMsg('Auto-calibrating: no roads near this camera in OpenStreetMap - nothing to overlay it on.'); }
+  let fr = null;
+  for (let k = 0; k < 30 && !fr && alive(); k++) { fr = grabFrame(); if (!fr) await new Promise((ok) => setTimeout(ok, 500)); }
+  if (!alive()) return;
+  if (!fr) { helpOpen(true); return autoMsg('Auto-calibrating: the video is not playing, so there is no picture to line up - Help calibrate still works.'); }
+  // step 1: road paint from the aerial photo: heading all the way round, tilt and zoom searched, two mast heights
+  step(`Auto-calibrating: lining up the road paint from the aerial photo (${POOL.n} threads)...`);
+  const D = Math.PI / 180, f0 = fr.W / 2 / Math.tan(22.5 * D);
+  let best = null;
+  try {
+    delete GROUND[c.name];   // cut the paint around this camera fresh
+    const G = await groundFor(c, g);
+    if (!alive()) return;
+    for (const h of [10, 15]) {
+      const r = await aimSplit(G, fr, { x: g.x, y: g.y, h, yaw: 0, pitch: Math.atan2(h, 60), f: f0, roll: 0 }, { lock: true, pitchSpan: 15, zoomSpan: 3 });
+      if (!alive()) return;
+      if (r.ok && r.r && (!best || r.r.fit > best.r.fit)) best = r;
+    }
+  } catch (err) { if (alive()) step('Auto-calibrating: the aerial photo would not load (' + err.message + '); watching traffic instead.'); }
+  if (best && best.r && best.r.fit >= 0.45) {
+    const p = scaleCam(best.r.p, 1 / fr.k);
+    tw.pairs = []; tw.pins = []; tw.autoP = p; tw.views = []; tw.vi = -1; tw.ptz = newPtz();
+    setCamModel(p, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k));
+    pinView(thumbOf(fr.rgba, fr.W, fr.H, fr.top));
+    pickDots(); showAlign(true);
+    autoMsg(`Auto-calibrated from the road paint: ${Math.round(best.r.fit * 100)}% of the paint lines up. Overlay is on and saved for this camera - drag a dot if a line still looks off.`);
+    return;
+  }
+  // step 2: the paint did not agree enough - watch traffic for cars (slower; needs cars in the picture)
+  step('Auto-calibrating: the paint did not agree enough - watching the traffic for cars (up to ~90 s)...');
+  await autoCal();
+}
+
 // ---------- wiring ----------
 function twinOpenCam(c) {   // called by openCam: load this camera's saved calibration, or ask for help
   cancelAuto(); autoMsg(''); helpOpen(false);
@@ -828,10 +882,8 @@ function twinOpenCam(c) {   // called by openCam: load this camera's saved calib
     if (v.videoWidth) loadCamModel(saved); else v.addEventListener('loadedmetadata', () => { if (tw.cam === c) loadCamModel(saved); }, { once: true });
     return;
   }
-  if (!saved) {   // first time: ask the user to mark it (much surer than guessing from the traffic)
-    helpOpen(true);
-    autoMsg(camInArea(c) ? 'Not calibrated yet - help it out below (3 quick steps), or press Auto calibrate to work it out from the traffic.'
-      : 'Not calibrated yet. Press "Simulate this view" with the camera in it, then mark it below (Help calibrate).');
+  if (!saved) {   // first time: calibrate itself from the picture (roads + road paint, then traffic as fallback);
+    autoChain(c);   // Help calibrate stays one click away as the manual path if the chain cannot settle one
   }
   if (saved && A) tw.pairs = saved.pairs.map((p) => { const g = toXYp(p.ll[0], p.ll[1]); return { img: p.img, ll: p.ll, gnd: [g.x, g.y] }; });
   const v = $('camV');
