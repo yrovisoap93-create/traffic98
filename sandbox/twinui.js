@@ -387,7 +387,7 @@ $('twPinClr').onclick = () => { if (!tw.autoP) return; tw.pins = []; setCamModel
 // One WebGL context does the warp for every camera; each camera's ground picture is a plain 2D canvas it's copied into.
 const VS = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
 const FSH = `precision highp float;
-uniform sampler2D tex; uniform mat3 Hi; uniform vec4 box; uniform vec2 cs; uniform vec3 img; uniform float op;
+uniform sampler2D tex; uniform mat3 Hi; uniform vec4 box; uniform vec2 cs; uniform vec3 img; uniform float op; uniform float gain;
 void main(){
   vec2 f = gl_FragCoord.xy / cs;
   vec3 g = vec3(box.x + f.x * (box.z - box.x), box.y + f.y * (box.w - box.y), 1.0);
@@ -395,7 +395,7 @@ void main(){
   if (q.z <= 0.0) discard;
   vec2 uv = q.xy / q.z;
   if (uv.x < 0.0 || uv.y < img.z || uv.x > img.x || uv.y > img.y) discard;
-  gl_FragColor = vec4(texture2D(tex, uv / img.xy).rgb, 1.0) * op;
+  gl_FragColor = vec4(texture2D(tex, uv / img.xy).rgb * gain, 1.0) * op;
 }`;
 let WARP = null;
 function warpGL() {
@@ -410,7 +410,7 @@ function warpGL() {
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const u = (n) => gl.getUniformLocation(pr, n);
-  return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op') });
+  return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op'), gain: u('gain') });
 }
 function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet's are only shown when s.show
   const id = s === tw ? 'twProj' : s.layer;
@@ -442,10 +442,26 @@ function drawProj(s, v) {   // warp the current video frame onto s's ground pict
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v);
     gl.uniformMatrix3fv(G.Hi, false, P.Hi); gl.uniform4fv(G.box, P.box); gl.uniform2fv(G.cs, [cv.width, cv.height]); gl.uniform3fv(G.img, P.img);
     gl.uniform1f(G.op, $('twOp').value / 100);
+    // auto-exposure: night feeds are near-black on the map, so lift them toward a mid mean.
+    // Measured on a 64x48 downscale (cheap), smoothed per camera so PTZ swings don't flicker.
+    gl.uniform1f(G.gain, frameGain(s, v));
     gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     P.ctx.clearRect(0, 0, cv.width, cv.height); P.ctx.drawImage(G.cv, 0, 0);
   } catch (err) { s.proj = null; say(s, 'Cannot lay this video on the map: ' + err.message); }
+}
+const LUM = { cv: null, ctx: null };
+function frameGain(s, v) {   // exposure multiplier so a dark frame lands near mid-grey; 1 for daylight
+  try {
+    if (!LUM.cv) { LUM.cv = document.createElement('canvas'); LUM.cv.width = 64; LUM.cv.height = 48; LUM.ctx = LUM.cv.getContext('2d', { willReadFrequently: true }); }
+    LUM.ctx.drawImage(v, 0, 0, 64, 48);
+    const d = LUM.ctx.getImageData(0, 0, 64, 48).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const L = sum / (d.length / 4) / 255;
+    s.lum = s.lum === undefined || s.lum < 0 ? L : s.lum * 0.85 + L * 0.15;
+    return Math.min(4, Math.max(1, 0.45 / Math.max(s.lum, 0.02)));
+  } catch (e) { return 1; }   // tainted frame or no 2D readback: leave exposure alone
 }
 
 // ---------- detector + twin ----------
@@ -841,6 +857,17 @@ async function autoChain(c) {
   for (let k = 0; k < 30 && !fr && alive(); k++) { fr = grabFrame(); if (!fr) await new Promise((ok) => setTimeout(ok, 500)); }
   if (!alive()) return;
   if (!fr) { helpOpen(true); return autoMsg('Auto-calibrating: the video is not playing, so there is no picture to line up - Help calibrate still works.'); }
+  // Union of a few frames (brightest ever seen, ~2.5 s): at night one frame only shows paint where the beams
+  // happen to be falling, so a single-frame mask is a lucky patch and the aim becomes a lottery. The union covers
+  // every lane the beams swept while passing cars stay sparse one-frame blobs the chamfer ignores.
+  const frames = [fr];
+  for (let k = 0; k < 4 && alive(); k++) { await new Promise((ok) => setTimeout(ok, 600)); const f2 = grabFrame(); if (f2 && f2.W === fr.W) frames.push(f2); }
+  let frC = fr;
+  if (frames.length > 1) {
+    const n = fr.W * fr.H * 4, u = new Uint8ClampedArray(n);
+    for (const f of frames) for (let i = 0; i < n; i++) u[i] = Math.max(u[i], f.rgba[i]);
+    frC = { ...fr, rgba: u };
+  }
   // step 1: road paint from the aerial photo: heading all the way round, tilt and zoom searched, two mast heights
   step(`Auto-calibrating: lining up the road paint from the aerial photo (${POOL.n} threads)...`);
   const D = Math.PI / 180, f0 = fr.W / 2 / Math.tan(22.5 * D);
@@ -850,7 +877,7 @@ async function autoChain(c) {
     const G = await groundFor(c, g);
     if (!alive()) return;
     for (const h of [10, 15]) {
-      const r = await aimSplit(G, fr, { x: g.x, y: g.y, h, yaw: 0, pitch: Math.atan2(h, 60), f: f0, roll: 0 }, { lock: true, pitchSpan: 15, zoomSpan: 3 });
+      const r = await aimSplit(G, frC, { x: g.x, y: g.y, h, yaw: 0, pitch: Math.atan2(h, 60), f: f0, roll: 0 }, { lock: true, pitchSpan: 15, zoomSpan: 3 });
       if (!alive()) return;
       if (r.ok && r.r && (!best || r.r.fit > best.r.fit)) best = r;
     }

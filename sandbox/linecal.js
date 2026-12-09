@@ -44,11 +44,14 @@ function sobel(g, W, H) {
 function quantile(a, q, step = 7) { const s = []; for (let i = 0; i < a.length; i += step) s.push(a[i]); s.sort((x, y) => x - y); return s[Math.floor(q * (s.length - 1))] || 0; }
 
 // feature mask: 1 = paint (thin line clearly brighter than its surroundings), 2 = strong edge (curbs, road edges).
-// o.r: neighbourhood radius (px), o.paint: how much brighter paint must be, o.edge: keep the strongest (1-edge) of edges
+// o.r: neighbourhood radius (px), o.paint: how much brighter paint must be, o.edge: keep the strongest (1-edge) of edges.
+// o.edgeOn:false = paint only (no edge channel); o.gmin = absolute brightness floor for paint. At night the edge
+// channel is every lit window and pole (the top decile of sobel is clutter), and dim asphalt beats no threshold at
+// all - both sides of the matcher use paint only so the score compares paint to paint.
 function features(g, W, H, o = {}) {
   const m = boxMean(g, W, H, o.r || 4), G = sobel(g, W, H), F = new Uint8Array(W * H);
-  const tg = Math.max(o.minEdge || 12, quantile(G, o.edge || 0.9)), tp = o.paint || 16, top = o.top || 0;
-  for (let i = top * W; i < W * H; i++) F[i] = g[i] - m[i] > tp ? 1 : G[i] >= tg ? 2 : 0;
+  const tg = o.edgeOn === false ? Infinity : Math.max(o.minEdge || 12, quantile(G, o.edge || 0.9)), tp = o.paint || 16, top = o.top || 0, gm = o.gmin || 0;
+  for (let i = top * W; i < W * H; i++) F[i] = g[i] - m[i] > tp && g[i] >= gm ? 1 : G[i] >= tg ? 2 : 0;
   return F;
 }
 
@@ -82,8 +85,10 @@ function distT(F, W, H, cap = LC.CAP) {
 }
 
 // one video frame -> what the matcher needs. top: rows to ignore (the 511 banner / clock text)
+// Paint only: edges (curbs, lit windows) are clutter the aerial photo cannot explain, and at night the edge
+// channel alone would flood every candidate pose with "features" so no aim stands out.
 function videoFeatures(rgba, W, H, top = Math.round(H * 0.1)) {
-  const F = features(gray(rgba, W * H), W, H, { r: 4, paint: 14, edge: 0.88, top });
+  const F = features(gray(rgba, W * H), W, H, { r: 4, paint: 14, edgeOn: false, gmin: 105, top });
   return prepVideo(F, W, H);
 }
 function prepVideo(F, W, H) {
@@ -97,7 +102,7 @@ function prepVideo(F, W, H) {
 // aerial mosaic (rgba, w x h) -> ground feature points [x, y] (local meters), one per ~0.5 m cell.
 // toG(px, py) -> [x, y]; onRoad(x, y) -> bool (within the road + a sidewalk's width)
 function groundFeatures(rgba, w, h, toG, onRoad, cell = 0.5) {
-  const F = features(gray(rgba, w * h), w, h, { r: 6, paint: 20, edge: 0.85, minEdge: 10 }), seen = new Set(), pts = [];
+  const F = features(gray(rgba, w * h), w, h, { r: 6, paint: 20, edgeOn: false, minEdge: 10 }), seen = new Set(), pts = [];
   for (let py = 1; py < h - 1; py++) for (let px = 1; px < w - 1; px++) {
     if (!F[py * w + px]) continue;
     const g = toG(px + 0.5, py + 0.5);
