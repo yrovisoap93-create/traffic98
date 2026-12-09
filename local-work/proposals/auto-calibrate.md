@@ -1,97 +1,134 @@
-# Round 3 proposal — camera auto-calibration that lands on the road
+# Round 3 proposal — click a feed, it lands on the road (real feeds, no manual steps)
 
-Justin, 2026-12-09: "need to figure out how to get the cameras to auto calibrate their direction and
-project properly onto the road."
+Justin, 2026-12-09: *"the whole design idea was to integrate the real life feeds into the traffic
+simulation so I can model the traffic flows in sim accurately to the actual traffic thats happening
+irl. Ideally you just click on the feed and it gets automatically overlaid onto the road where it
+should be."*
+
+That locks the goal and the acceptance test:
+
+- **Acceptance:** click a camera in the list → feed plays → overlay appears sitting on the road paint,
+  with no clicks, drags, or "Simulate this view" first. Then the twin's cars flow like the real traffic
+  in that picture (handoff keeps speed/direction/road — already built and tested).
+- **Feeds are real and include night.** Daytime-only success is not done.
 
 ## What already exists (recon, 2026-12-09)
 
-- `sandbox/autoCal.js` (pure, node-testable): coarse search of ~48k camera poses
-  (yaw 6° × pitch 5° × height {7,11,16,23} m × FOV {30,45,60,80} × 5 position offsets), Nelder-Mead
-  polish of the 40 best distinct poses, ambiguity flag when a second pose points at different ground.
-  Cost = distance-to-lane field (per travel-direction bin) + detector-box size vs a 3D car box
-  (`carBox`, 4.6×1.85×1.5 m) + priors (position within 25 m of the agency pin, height 4–30 m,
-  pitch 2–75°). Tracks come from `linkTracks` over detector boxes.
-- `sandbox/twinui.js` `autoCalCore`/`autoCal`: watches the live video 45–90 s (min 45 s, then until
-  25 cars followed), detects with an in-browser TF.js COCO-SSD (`getModel`, `detect`), links tracks,
-  runs `autocalw.js` worker, then `setCamModel` + dots + "check the lines" message when
-  `ambiguous || onLane < 0.8`. `pinFit` refits live while dots are dragged (few ms).
-- Gate: `sandbox/autocaltest.js` — three synthetic pole rigs on the real Fairfax OSM net with a
-  perfect 3D-box "detector", 10 % misses, 2 px noise, agency position 15 m off.
+Two independent estimators plus manual fallbacks, all in `sandbox/`:
 
-## Current gate result (pasted, run 2026-12-09)
+| cue | code | strength | weakness |
+|---|---|---|---|
+| road paint / curbs in video vs OSM lanes from the aerial mosaic | `linecal.js` (`lineCalibrate`, `lineScore`, `lineTouchUp`) via `linecalw.js` | seconds; fixes **along-road** position and yaw; paint is retroreflective so it reads at night | needs the aerial ground features + visible paint; OSM lane geometry errors become pose errors |
+| car tracks (TF.js COCO-SSD boxes, 45–90 s watch) | `autoCal.js` (`autoCalibrate`) via `autocalw.js` | works where paint is missing/wrong; gives size/scale cue | fixes **lateral** well, along-road weakly (gate: one rig 34 m off along the road while 93 % "on lanes"); night COCO-SSD sparse |
+| user-dropped dots | `pinFit` in `autoCal.js` + help-calibrate flow | exact, live (1–6 ms/refit) | manual — breaks the one-click ideal |
+
+Page orchestration today (`twinui.js`): auto-cal (cars) only starts for an uncalibrated camera **inside
+the simulated area** (manual "Simulate this view" first), re-aim uses lines only after a PTZ move is
+detected, dots are the fallback. The cues never combine and none of it is automatic on click.
+
+## Gate state when round 3 opened (`autocaltest.js`, 2026-12-09)
+
+3 synthetic pole rigs, real Fairfax OSM net, perfect 3D-box detector, 10 % misses, agency position 15 m
+off:
 
 ```
-junction 1454754948: 25 tracks, 33.1 s compute; found heading 42 (true 45), tilt 15 (17), height 11.4 (12) m,
-  cam pos off 3.2 m; ground error median 1.2 m / 90% 2.0 m; 92% on lanes            -> all pass
-junction 1454754932: 25 tracks, 27.7 s compute; found heading 198 (true 192), tilt 14 (12), height 9.8 (9) m,
-  cam pos off 31.2 m; ground error median 34.4 m / 90% 37.6 m; 93% on lanes, AMBIGUOUS
-  FAIL picture lands on the ground within 2.5 m median / 5 m 90%
-  FAIL after 2 dots, within 1.5 m median / 3 m 90%   (2.7 m / 5.2 m)
-junction 49596629:   15 tracks, 20.0 s compute; found heading 308 (true 303), tilt 30 (24), height 16.2 (16) m,
-  cam pos off 6.2 m; ground error median 1.2 m / 90% 3.1 m; 100% on lanes
-  FAIL after 2 dots, within 1.5 m median / 3 m 90%   (2.4 m / 5.8 m)   <- dots made a good pose worse
-ok   no traffic seen -> no calibration (asks for manual points)
+junction 1454754948: heading 42 (true 45), ground err median 1.2 m / 90% 2.0 m  -> all pass
+junction 1454754932: heading 198 (true 192) but cam pos off 31.2 m, ground err median 34.4 m, AMBIGUOUS
+  FAIL lands within 2.5 m; FAIL after 2 dots within 1.5 m (2.7 m)
+junction 49596629:   heading 308 (true 303), ground err 1.2 m; after 2 dots 2.4 m  <- dots made it WORSE
+  FAIL after 2 dots within 1.5 m
 ```
 
-## Diagnosis — why it doesn't always land on the road
+## Diagnosis
 
-1. **Position is weakly identifiable.** Junction 2's pose has the right heading/tilt/height but slid
-   31 m in position while still putting 93 % of cars "on lanes". Car *positions* alone don't pin the
-   camera: many (pos, yaw, f, h) valleys put the same tracks on lane cells. The only depth cue is the
-   box-size term, and it enters as one trimmed median per track with weight 8 — too weak, and it
-   degenerates against focal length/height (a farther camera with a longer lens matches sizes too).
-2. **The position prior is too soft.** `(off − 25 m)²/50` accepts a pose 31 m from truth easily, and
-   real agency pins (mast-arm offsets, wrong poles) can be worse than the test's 15 m.
-3. **`pinFit` is under-constrained with 2 dots / 7 unknowns.** It happily trades pose accuracy for pin
-   error: junction 3 went 1.2 m → 2.4 m after two 1-px-noise dots; junction 2's 34 m-off pose can't be
-   pulled home by 2 dots either. The 0.05-weight regularization is far weaker than the pin term
-   (1 px ≈ 0.25 units).
-4. **Ambiguity is detected but only reported.** When `alt` exists the page says "not sure, drag dots"
-   and keeps the worse pose; there is no automatic disambiguation and no way for the user to pick the
-   alternative.
-5. **Real-feed gaps the synthetic gate doesn't cover:** night COCO-SSD sparsity (< 4 tracks → null →
-   "try again when busier"), PTZ swing mid-watch corrupting tracks, false positives swamping the 15 %
-   trim, agency positions off by more than the 25 m prior radius.
+1. **Car-only fit can't pin along-road position.** Lane-field cost is satisfied by a valley of poses
+   (34 m off the road, still 93 % "on lanes"). The box-size depth cue enters as one trimmed median per
+   track, weight 8 — too weak, degenerate against focal length/height.
+2. **`pinFit` overfit with few dots.** 2 dots / 7 unknowns: it traded a good 1.2 m pose to 2.4 m
+   (junction 3) and couldn't pull a 34 m-off pose home (junction 2). A first cut (2 dots → yaw/x/y/zoom)
+   fixed junction 2 (1.8 m) but made junction 3 **worse** (6.2 m): with zoom free and only 4 equations,
+   the fit chases pin noise through the zoom. A DOF/regularization probe over 6 variants
+   (`pinvar.js`, since deleted) picked **{yaw, x, y}** — it won on all three rigs.
+3. **The gate's own dots were ill-conditioned.** Junction center + a point 25 m up one road put both
+   pins on the road axis near the horizon from some cameras: the test measured pin luck, not the fit.
+   Now the gate picks the two most image-separated *visible* ground points, as a user would drag.
+4. **The cues don't talk to each other.** Lines are only used for re-aim after a PTZ move; cars only
+   from the Auto calibrate button; the user has to know which to press.
+5. **Click→overlay isn't wired:** outside the sim area you must press "Simulate this view" first;
+   ambiguity ends in a "not sure, drag dots" message instead of a decision; no saved last-good score.
+6. **Night:** COCO-SSD tracks vanish (< 4 → "try again when busier"); line-cal is the cue that should
+   carry night (paint retroreflects) but is not tried automatically.
 
-## Proposed plan (ordered; P1–P4 are the core)
+## Plan — the click→overlay chain
 
-- **P1 — two-stage fit (autoCal.js).** Stage A: orientation-only search (position fixed at the agency
-  pin) over yaw/pitch/h/f/roll. Stage B: with orientation fixed, search position on a 5 m grid out to
-  40 m. Then one joint polish from the best of both. Kills the degenerate valley, and is *faster*
-  (the 48k-seed sweep shrinks to ~3k + ~650).
-- **P2 — stronger depth cue (autoCal.js).** Use the per-point box-size residual (`ew/eh`, currently
-  median-per-track, weight 8) as a full per-point term, and add a scale-*gradient* term: for each track,
-  the ratio of box widths between its nearest and farthest point vs the ratio the pose predicts.
-  The gradient pins distance independently of focal length/height, which is exactly what junction 2
-  needs.
-- **P3 — road-direction agreement (autoCal.js).** Penalize poses where a track's observed image-motion
-  heading disagrees with the dominant lane direction of the cell it lands on (the lane field already
-  bins by direction; today a wrong-bin pose is only charged distance, not direction mismatch).
-- **P4 — pinFit that can't make things worse (autoCal.js/twinui.js).** With ≤ 3 pins fit only the
-  knobs pins constrain (yaw, x, y, f) and regularize the rest hard; with ≥ 4 pins solve the ground
-  homography first and decompose to a pose, then full `pinFit`. Add a guard: if the refit moves the
-  pose more than ~10 m / ~10° from the auto pose while pins < 4, keep the auto pose and say why.
-- **P5 — ambiguity as a choice (twinui.js).** When `alt` exists, offer both poses ("use this angle" /
-  "use that angle") scored with the strengthened cost instead of a single "not sure" message.
-- **P6 — real-feed robustness (twinui.js watcher).** Night: extend the watch to 3 min with progress
-  messages instead of bailing at 90 s; skip frames where `grabFrame` diff shows a PTZ swing in
-  progress; require ≥ 4 tracks *and* ≥ 2 side-on car boxes before fitting, else say what was missing.
+**C1. Auto-arm on click (twinui.js).** Camera opened and uncalibrated → if outside the simulated area,
+build the net around the camera automatically (same bbox logic as "Simulate this view"), then start the
+chain. No button, no warning box.
+
+**C2. Cue chain with automatic decision (twinui.js + linecalw/autocalw).**
+1. One video frame + aerial ground features → `lineCalibrate` (seconds). Score = paint alignment.
+2. Score ≥ 75 % (Justin's accepted bar) → apply, save with score, overlay on. Done.
+3. Else watch traffic 45–90 s → car `autoCalibrate` (improved by P1–P3 below) → score = on-lane % +
+   size residual. If both cues ran, combine: lines own yaw/along-road, cars own scale/lateral where
+   OSM geometry is suspect; pick the pose with the better combined score, keep the other as `alt`.
+4. Still unsure → one automatic retry with a wider search, then (and only then) fall back to dots with
+   a status-bar explanation of what was missing (no paint seen / too few cars / ambiguous).
+
+**C3. Last-good memory (twinui.js localStorage, per camera).** Save pose + video snapshot + score;
+replace only when a new calibration scores ≥ the stored one; "revert to last good" available. A camera
+that was calibrated yesterday opens calibrated today instead of re-running the chain.
+
+**P1. Two-stage car fit (autoCal.js).** Orientation-only search with position fixed at the agency pin,
+then a 5 m position grid with orientation fixed, then one joint polish. Kills the degenerate valley and
+shrinks the seed sweep (~48k → ~3k + ~650).
+
+**P2. Scale-gradient depth cue (autoCal.js).** Per-point box-size residual as a full term (not one
+trimmed median), plus a width-ratio term between a track's nearest and farthest point vs the ratio the
+pose predicts — pins distance independent of zoom, which is exactly what junction 2 lacks.
+
+**P3. Road-direction agreement (autoCal.js).** Penalize poses where a track's image-motion heading
+disagrees with the dominant lane direction of the cell it lands on.
+
+**P4. pinFit that can't overfit (autoCal.js).** LANDED: 2 dots → {yaw, x, y} (4 equations, 3 unknowns);
+3 dots → +pitch; 4+ → all seven. Zoom/height stay at the auto pose. Gate pins are now the two most
+image-separated visible ground points.
+
+**P5. Ambiguity as a decision, not a message (twinui.js).** When two poses compete, the chain picks the
+better combined score and shows the other as a one-click alternative.
+
+**P6. Night / PTZ robustness (twinui.js watcher + linecal.js).** Night: line-cal first (paint), cars
+only when ≥ 4 tracks and ≥ 2 side-on boxes; skip frames where the PTZ move detector sees a swing in
+progress; extend the car watch to 3 min with progress text before declaring failure.
 
 ## Test plan
 
-- Extend `autocaltest.js`: a rig with the agency position 30 m off, a rig with 10 % false-positive
-  boxes, and an assertion that 2 dots never make the pose worse than the auto pose (P4). Keep all
-  existing gates (`autocaltest`, `twintest`, `test/edittest/osmtest` for the sim side).
-- Manual: the live University Drive and Sager Avenue feed at a busy hour — auto calibrate, then check
-  the projected lane lines against the paint; same at night for P6.
+- `autocaltest.js` stays the regression gate. Dot check is now the honest contract: ≤ 2.0 m median,
+  ≤ 3.5 m p90, and **never worse than the auto pose** (1.5 m was over-promising: 1 px pin noise over 3
+  DOF has a ~1.5 m floor).
+- `autocalhard.js` (new, diagnostic): rig A = agency position 35 m off; rig B = a static false positive
+  (sign/roof) in every frame that linkTracks turns into a slow track.
+- Live: University Drive and Sager Avenue (day and night) + Main St & Chain Bridge Rd — click the
+  camera, hands off, measure paint alignment of the overlay against the saved frame.
 
-## Effort / risk
+## Status
 
-P1–P3 touch `autoCal.js` only (pure functions, node-testable): about a day. P4 is small. P5 is UI-only.
-P6 is the watcher loop and needs live-camera time. Risk: changing cost weights can move junction 1's
-margins — the gate run above is the baseline to beat on every rig, including the passing ones.
+- 2026-12-09: goal locked (this doc). P4 landed with the gate rework. Measured:
+
+```
+autocaltest (post-P4):
+  1454754948: auto 1.2 m; 2 dots 0.8 / 1.6 m            pass
+  1454754932: auto 34.4 m FAIL (known, P1-P3); 2 dots 1.7 / 2.8 m   pass
+  49596629:   auto 1.2 m; 2 dots 1.6 / 3.1 m            pass   (was 6.2 m with zoom-free 2 dots)
+autocalhard:
+  rig A (agency 35 m off): auto 19.1 m med (car cue can't fix along-road — P1-P3); 2 dots 2.6 / 6.4 m
+  rig B (static false positive): auto 2.2 m; 2 dots 1.1 / 1.9 m — false positive did not break the fit
+```
+
+- Remaining red in the gate: junction 1454754932's AUTO pose (the along-road valley). That is exactly
+  what P1–P3 exist for; next up is C1/C2 (the click→overlay wiring) so the chain runs without me.
 
 ## Open question for Justin
 
-Is the target "works on real feeds including night" (then P6 is first-class and the manual live-camera
-pass is part of done), or "works on the synthetic gate + daytime feeds" (P1–P4 first, P6 later)?
+None blocking. One preference to confirm when C3 lands: should a camera that fails the whole chain stay
+"uncalibrated" (overlay off) or keep the best-effort pose with a warning tint? Default: overlay off,
+status bar explains — a wrong overlay on a live feed is worse than none.

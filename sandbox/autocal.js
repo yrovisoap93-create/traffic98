@@ -231,10 +231,16 @@ function pinFit(p0, pins, W, H) {
   const P = (v) => ({ x: p0.x + v[4], y: p0.y + v[5], yaw: p0.yaw + v[0], pitch: p0.pitch + v[1], h: p0.h * Math.exp(v[2]), f: p0.f * Math.exp(v[3]), roll: (p0.roll || 0) + v[6] });
   // how far each knob "costs" to move: a few degrees ~ a couple of meters ~ 10% height/zoom
   const sc = [3 * D, 2 * D, 0.1, 0.1, 2.5, 2.5, 1.5 * D];
-  const fn = (v) => {
+  // With few dots only fit the knobs the pins can actually constrain (P4): 2 dots -> yaw/x/y (4 eqns
+  // for 3 unknowns, noise-robust), 3 dots -> +pitch, 4+ -> all seven. Zoom/height stay at the auto
+  // pose: fitting them from 2 dots overfits (gate: a good 1.2 m pose went to 6.2 m when zoom was free).
+  const free = pins.length >= 4 ? [0, 1, 2, 3, 4, 5, 6] : pins.length === 3 ? [0, 1, 4, 5] : [0, 4, 5];
+  const fn = (w) => {
+    const v = [0, 0, 0, 0, 0, 0, 0];
+    free.forEach((i, k) => { v[i] = w[k]; });
     const p = P(v);
     let c = 0;
-    for (let i = 0; i < 7; i++) c += (v[i] / sc[i]) ** 2 * 0.05;
+    for (const i of free) c += (v[i] / sc[i]) ** 2 * 0.05;
     for (const q of pins) {
       const m = camProj(p, W, H, q.gnd[0], q.gnd[1], 0);
       if (!m) { c += 1e6; continue; }
@@ -242,9 +248,11 @@ function pinFit(p0, pins, W, H) {
     }
     return c;
   };
-  let r = nelderMead(fn, [0, 0, 0, 0, 0, 0, 0], sc, 300);
-  r = nelderMead(fn, r.x, sc.map((x) => x / 5), 300);
-  return P(r.x);
+  let r = nelderMead(fn, free.map(() => 0), free.map((i) => sc[i]), 300);
+  r = nelderMead(fn, r.x, free.map((i) => sc[i] / 5), 300);
+  const v = [0, 0, 0, 0, 0, 0, 0];
+  free.forEach((i, k) => { v[i] = r.x[k]; });
+  return P(v);
 }
 
 if (typeof module !== 'undefined') {
