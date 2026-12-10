@@ -61,7 +61,8 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
     <div class="row"><label for="twAdjP">Tilt / skew</label><input type="range" id="twAdjP" min="-10" max="80" step="0.1" style="flex:1"><span class="note" id="twAdjPv" style="width:56px">10&deg;</span></div>
     <div class="row"><label for="twAdjR">Roll</label><input type="range" id="twAdjR" min="-30" max="30" step="0.1" style="flex:1"><span class="note" id="twAdjRv" style="width:56px">0&deg;</span></div>
     <div class="row"><label for="twAdjF">Zoom</label><input type="range" id="twAdjF" min="15" max="100" step="0.5" style="flex:1"><span class="note" id="twAdjFv" style="width:56px">45&deg;</span></div>
-    <div class="btns"><button id="twAdjAuto" title="Go back to the calibration the machine found">Back to auto</button><button id="twAdjDone">Done</button></div>
+    <div class="btns"><button id="twAdjSnap" title="Get it roughly right with the sliders, then Snap: matches the video against the aerial photo and locks the aim exactly (~10-40 s)">Snap</button><button id="twAdjSnapUndo" disabled title="Go back to the aim from before the last Snap">Undo snap</button><button id="twAdjAuto" title="Go back to the calibration the machine found">Back to auto</button><button id="twAdjDone">Done</button></div>
+    <p class="note" id="twSnapMsg"></p>
   </div>
   <div id="twCalBox" hidden>
     <p class="note" id="twMsg"></p>
@@ -551,6 +552,65 @@ for (const k in ADJ) {
   $(ADJ[k].el).addEventListener('input', () => adjApply(false));
   $(ADJ[k].el).addEventListener('change', () => adjApply(true));
 }
+
+// ---------- Snap: rough slider aim -> exact. serve.js /snap runs snap.py (learned feature matcher, local CPU): it renders
+// the aerial photo through the current aim, matches it to the video, solves the aim from the matched points, repeats.
+async function aerialFor(p) {   // the same z19 mosaic groundLoad uses, as a JPEG + pixel -> local-meter affine
+  const z = 19, n = 256 * 2 ** z, R = LC.R + 30;
+  const [lon, lat] = osmLonLat(A.proj, p.x, p.y);
+  const gx = ((lon + 180) / 360) * n, gy = ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * n;
+  const mpp = (156543.03 * Math.cos((lat * Math.PI) / 180)) / 2 ** z, rp = R / mpp;
+  const tx0 = Math.floor((gx - rp) / 256), tx1 = Math.floor((gx + rp) / 256), ty0 = Math.floor((gy - rp) / 256), ty1 = Math.floor((gy + rp) / 256);
+  const cv = document.createElement('canvas'); cv.width = (tx1 - tx0 + 1) * 256; cv.height = (ty1 - ty0 + 1) * 256;
+  const c = cv.getContext('2d'), jobs = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push(new Promise((ok) => {
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => { c.drawImage(im, (tx - tx0) * 256, (ty - ty0) * 256); ok(1); }; im.onerror = () => ok(0);
+    im.src = AERIAL.replace('{z}', z).replace('{y}', ty).replace('{x}', tx);
+  }));
+  const got = (await Promise.all(jobs)).reduce((a, b) => a + b, 0);
+  if (got < jobs.length * 0.7) throw new Error('aerial photo tiles did not load');
+  const ll = (px, py) => { const X = tx0 * 256 + px, Y = ty0 * 256 + py; return [(X / n) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * Y) / n))) * 180) / Math.PI]; };
+  const P = (px, py) => { const [lo, la] = ll(px, py), g = toXYp(lo, la); return [g.x, g.y]; };
+  const o = P(0, 0), ex = P(cv.width, 0), ey = P(0, cv.height);
+  return { jpg: cv.toDataURL('image/jpeg', 0.9), aff: [(ex[0] - o[0]) / cv.width, (ey[0] - o[0]) / cv.height, o[0], (ex[1] - o[1]) / cv.width, (ey[1] - o[1]) / cv.height, o[1]] };
+}
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+let snapBusy = false, snapPrev = null;
+async function snapAim() {
+  const p = tw.camP, V = tw.view, msg = (t) => { $('twSnapMsg').textContent = t; };
+  if (snapBusy || !p || !V) return;
+  snapBusy = true; $('twAdjSnap').disabled = true;
+  try {
+    msg('Snap: grabbing a few video frames...');
+    const frames = []; let fr0 = null;
+    for (let k = 0; k < 5; k++) {
+      const fr = grabFrame(tw);
+      if (fr && (!fr0 || fr.W === fr0.W)) { fr0 = fr0 || fr; frames.push(b64(new Uint8Array(fr.rgba.buffer.slice(0)))); }
+      if (k < 4) await new Promise((ok) => setTimeout(ok, 500));
+    }
+    if (!fr0) throw new Error('no video picture (is the stream playing?)');
+    msg('Snap: loading the aerial photo...');
+    const aer = await aerialFor(p);
+    msg('Snap: matching the video to the aerial (10-40 s)...');
+    const k = fr0.W / V.W, p0 = { x: p.x, y: p.y, h: p.h, yaw: p.yaw, pitch: p.pitch, roll: p.roll || 0, f: p.f * k };
+    const r = await fetch('/snap', { method: 'POST', body: JSON.stringify({ W: fr0.W, H: fr0.H, top: fr0.top, frames, aerial: aer.jpg, aff: aer.aff, p: p0 }) }).then((x) => x.json());
+    if (r.error) throw new Error(r.error);
+    if (!r.ok) { msg(`Snap couldn't lock on (${r.inliers} matching points, needs 20). Get the sliders closer - especially Direction and Zoom - and try again.`); return; }
+    snapPrev = { ...p };
+    const q = r.p; Object.assign(p, { x: q.x, y: q.y, h: q.h, yaw: q.yaw, pitch: q.pitch, roll: q.roll, f: q.f / k });
+    const v = tw.views[tw.vi]; if (v) v.manual = true;   // treat like a hand-set aim: the auto touch-up won't overwrite it
+    setCamModel(p, V.W, V.H, true); adjSync(); $('twAdjSnapUndo').disabled = false;
+    msg(`Snapped: ${r.inliers} matching points (${(r.ms / 1000).toFixed(0)} s)${r.inliers < 40 ? ' - weak lock, check it by eye' : ''}. Undo snap if it looks worse.`);
+  } catch (err) { msg('Snap failed: ' + (err.message || err)); }
+  finally { snapBusy = false; $('twAdjSnap').disabled = false; }
+}
+$('twAdjSnap').onclick = snapAim;
+$('twAdjSnapUndo').onclick = () => {
+  if (!snapPrev || !tw.camP) return;
+  Object.assign(tw.camP, snapPrev); snapPrev = null; $('twAdjSnapUndo').disabled = true;
+  setCamModel(tw.camP, tw.view.W, tw.view.H, true); adjSync(); $('twSnapMsg').textContent = 'Back to the aim from before Snap.';
+};
 
 // ---------- traffic line opacity: the drawn roads/lanes sit on top of the camera's video; fade them out of the way ----------
 function linesOpApply(save) {

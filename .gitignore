@@ -2,3 +2,5 @@ node_modules/
 *.log
 sandbox/_dbg*.js
 local-work/cache/
+sandbox/models/
+local-work/models/

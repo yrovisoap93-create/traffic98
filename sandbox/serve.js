@@ -136,6 +136,21 @@ if (u.pathname === '/lastarea') {
   res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   return res.end('{"error":"no saved area yet"}');
 }
+// POST /snap - refine a camera pose: snap.py matches the video against the aerial rendered through the pose (local, CPU)
+if (u.pathname === '/snap' && req.method === 'POST') {
+  const chunks = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > 40e6) { res.writeHead(413); return res.end('too big'); } chunks.push(c); }
+  const out = await new Promise((ok) => {
+    const py = require('child_process').spawn(process.env.PYTHON || 'python', [path.join(ROOT, 'snap.py')], { windowsHide: true });
+    let so = '', se = ''; py.stdout.on('data', (d) => (so += d)); py.stderr.on('data', (d) => (se += d));
+    const kill = setTimeout(() => py.kill(), 180e3);
+    py.on('error', (e) => { clearTimeout(kill); ok(JSON.stringify({ ok: false, error: 'python not found: ' + e.message })); });
+    py.on('close', () => { clearTimeout(kill); ok(so.trim() || JSON.stringify({ ok: false, error: (se.trim().split('\n').pop() || 'snap failed') })); });
+    py.stdin.end(Buffer.concat(chunks));
+  });
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  return res.end(out);
+}
 if (u.pathname === '/osm') {
       const bbox = (u.searchParams.get('bbox') || '').split(',').map(Number);
       if (bbox.length !== 4 || bbox.some(isNaN) || bbox[2] - bbox[0] > 0.1 || bbox[3] - bbox[1] > 0.1) { res.writeHead(400); return res.end('bbox=s,w,n,e (max 0.1 deg)'); }
