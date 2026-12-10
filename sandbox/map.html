@@ -94,7 +94,7 @@
 <div class="window float" id="ctl" style="left: 12px; top: 12px; width: 330px">
   <div class="title-bar">
     <div class="title-bar-text" id="title">Traffic98 - Map</div>
-    <div class="title-bar-controls"><button aria-label="Minimize" id="minCtl"></button><button aria-label="Maximize" id="maxCtl"></button><button aria-label="Close"></button></div>
+    <div class="title-bar-controls"><button aria-label="Minimize" id="minCtl"></button><button aria-label="Maximize" id="maxCtl"></button><button aria-label="Close" id="xCtl"></button></div>
   </div>
   <div class="window-body" style="margin: 2px 3px 3px" id="ctlBody">
     <div class="menu" id="menubar">
@@ -143,6 +143,7 @@
   </div>
 </div>
 
+<button id="ctlTask" hidden title="Bring back the Traffic98 window" style="position: fixed; left: 6px; top: 6px; z-index: 50; min-height: 32px; padding: 0 10px; font-weight: bold">Traffic98</button>
 <div class="window float" id="diag" style="right: 12px; top: 12px; width: 330px">
   <div class="title-bar">
     <div class="title-bar-text">Diagnose - where time is lost</div>
@@ -899,7 +900,10 @@ function winMin(w, body, minBtn, midBtn) {
   w.addEventListener('dblclick', (e) => { if (e.target.closest('.title-bar') && !e.target.closest('button')) (st.min ? restore : minBtn.onclick)(); });
   return { restore, get min() { return st.min; } };
 }
-winMin($('ctl'), $('ctlBody'), $('minCtl'), $('maxCtl'));
+const ctlWin = winMin($('ctl'), $('ctlBody'), $('minCtl'), $('maxCtl'));
+// Close hides the main window (it holds the menus), leaving a small Traffic98 button to reopen it
+$('xCtl').onclick = () => { $('ctl').hidden = true; $('ctlTask').hidden = false; };
+$('ctlTask').onclick = () => { $('ctlTask').hidden = true; $('ctl').hidden = false; ctlWin.restore(); };
 winMin($('diag'), $('diagBody'), $('minDiag'));
 $('editBtn').onclick = () => {
   editMode = !editMode;
