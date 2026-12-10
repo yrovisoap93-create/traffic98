@@ -64,9 +64,11 @@
   the drag loop runs, so the app reopens looking like it did when it closed. No save (first run) = the original
   hardcoded defaults.
 
-### Video trim (crop) (twinui.js)
-- Edit > "Trim video..." enters trim mode: drag a rectangle on the live picture; everything outside it is cut
-  (CSS clip on the video, shader discard on the warp, detector/exposure read only inside). Reset clears it.
-- The rect is stored normalized to the video's own frame (`twin:<cam>.trim`, saved with the view) and re-applied
-  from the video's native size - so a crop survives reloads, stream swaps and works BEFORE any calibration exists
-  (it used to be gated on the saved view, which made trim dead on a raw feed).
+### Video trim (map-space keep-rectangle) (twinui.js)
+- Edit > "Trim video..." enters trim mode: drag a rectangle ON THE MAP, over the warped projection. What's
+  inside stays; what's outside is cut from the map projection (buildProj intersects the ground footprint box
+  with the rect, empty intersection drops the layer). The video window keeps the full frame. Reset clears it.
+- The rect is stored in lon/lat (`twin:<cam>.trim`, saved with the view) so it survives pan/zoom/reload and
+  works BEFORE any calibration exists: a trim-only save gets a placeholder view (saveViews no longer bails on
+  vi<0, useView tolerates a null cam, twinOpenCam applies trim-only saves without waiting on roads) and a dead
+  stream no longer strands it (5 s fallback + reject-tolerant ensureCamArea).
