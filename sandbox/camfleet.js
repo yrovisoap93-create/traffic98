@@ -122,7 +122,7 @@ async function fleetAlign(s) {
 }
 function fleetAlignNext() {   // one at a time, nearest the middle of the screen first, only cameras in view
   if (FLEET.aligning || !A || !A.net || document.hidden) return;
-  const s = [...FLEET.cams.values()].filter((q) => q.cam && q.v && q.v.readyState >= 2 && !q.camP && !q.alignTried && !q.inWin && !sameCam(q) &&
+  const s = [...FLEET.cams.values()].filter((q) => q.cam && q.v && q.v.readyState >= 2 && !q.camP && !q.alignTried && !q.inWin && !sameCam(q) && !camOff(q) &&
     !localStorage.getItem('twin:' + q.cam.name) && camInArea(q.cam) && fleetOnScreen(q)).sort((a, b) => a.rank - b.rank)[0];
   if (s) fleetAlign(s);
 }
@@ -171,7 +171,7 @@ function fleetGovern() {   // decide live / peek / paused for every attached cam
   const hidden = document.hidden;
   // candidates: projected (or held off the map while a PTZ move is re-aimed - it needs video to find its view
   // again), on screen, not the window's camera
-  const cand = hidden ? [] : all.filter((s) => (s.show || (fleetAll() && s.camP && s.ptz.held) || FLEET.aligning === s) && !s.inWin && fleetOnScreen(s));
+  const cand = hidden ? [] : all.filter((s) => (s.show || (fleetAll() && s.camP && s.ptz.held && !camOff(s)) || FLEET.aligning === s) && !s.inWin && fleetOnScreen(s));
   cand.forEach((s) => { const p = map.project([s.cam.lon, s.cam.lat]); s.dist = Math.hypot(p.x - c.x, p.y - c.y); });
   cand.sort((a, b) => a.dist - b.dist);
   const fixed = cand.length > FLEET.live ? FLEET.live - FLEET.PEEKS : cand.length;
@@ -216,7 +216,7 @@ function fleetTick() {   // once a second: attach a few, govern, keep shown/hidd
       s.inWin = false;
       if (localStorage.getItem('twin:' + s.cam.name) !== s.savedAt) { s.view = null; s.camP = null; fleetLoad(s); }
     }
-    const show = fleetAll() && !!s.view && !s.ptz.held;
+    const show = fleetAll() && !!s.view && !s.ptz.held && !camOff(s);   // Off for this camera: not drawn, so not streamed either
     if (show !== s.show || (show && !s.proj)) { s.show = show; buildProj(s); }
   }
   fleetGovern();

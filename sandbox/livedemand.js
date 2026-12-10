@@ -132,11 +132,12 @@ function liveCands() {
   if (typeof FLEET !== 'undefined') for (const s of FLEET.cams.values())
     if (s.cam && s.camP && !s.inWin && !(typeof sameCam === 'function' && sameCam(s)) && camInArea(s.cam)) out.push(s);
   if (tw.cam && tw.camP && !TW && camInArea(tw.cam)) out.push(tw);   // the twin already puts that camera's real cars in
-  return out.filter((s) => { const v = vidOf(s); return v && v.readyState >= 2 && !v.paused && !(s.ptz && (s.ptz.moving || s.ptz.held)); });
+  return out.filter((s) => { if (camOff(s)) return false; const v = vidOf(s); return v && v.readyState >= 2 && !v.paused && !(s.ptz && (s.ptz.moving || s.ptz.held)); });
 }
 async function liveNext() {
   if (!LIVE.on || LIVE.busy || !S || document.hidden || (typeof FLEET !== 'undefined' && FLEET.aligning)) return;
   if (LIVE.S !== S) liveReset();
+  for (const [k, o] of LIVE.obs) if (localStorage.getItem('camOp:' + o.cam) === '0') LIVE.obs.delete(k);   // camera switched off: forget its counts
   const c = liveCands().sort((a, b) => (a.liveT || 0) - (b.liveT || 0))[0];
   if (!c) return;
   LIVE.busy = true; c.liveT = Date.now();

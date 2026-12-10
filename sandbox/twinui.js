@@ -72,8 +72,8 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
     <p class="note" id="twTrimMsg">Drag a rectangle on the picture: what's inside is kept, what's outside is cut from the display, the warp onto the map and the calibration.</p>
     <div class="btns"><button id="twTrimReset">Reset trim</button><button id="twTrimDone">Done</button></div>
   </div>
-  <div class="row" style="margin-top:4px"><label for="twOp">Video on map</label>
-    <input type="range" id="twOp" min="0" max="100" value="75" style="flex:1"></div>
+  <div class="row" style="margin-top:4px"><label for="twOp" title="For this camera only (saved per camera). All the way left = Off: this camera is not drawn on the map, not lined up in the background and not used to steer live traffic - for cameras in tunnels and the like.">Video on map</label>
+    <input type="range" id="twOp" min="0" max="100" value="75" style="flex:1"><span class="note" id="twOpv" style="width:36px">75%</span></div>
   <div class="row" style="margin-top:4px"><label for="twLinesOp">Traffic lines</label>
     <input type="range" id="twLinesOp" min="0" max="100" value="55" style="flex:1"><span class="note" id="twLinesOpv" style="width:36px">55%</span></div>`);
 $('camV').insertAdjacentHTML('afterend', '<canvas id="twOv" style="position:absolute;pointer-events:none"></canvas>');
@@ -675,12 +675,23 @@ function warpGL() {
   const u = (n) => gl.getUniformLocation(pr, n);
   return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op'), gain: u('gain'), tp: u('tp'), tn: u('tn') });
 }
+// per-camera "Video on map" (0-100, saved per camera; 0 = Off: not drawn, not auto-aligned, not used by live traffic)
+const camOp = (s) => { if (!s || !s.cam) return 75; const v = localStorage.getItem('camOp:' + s.cam.name); return v === null ? 75 : +v; };
+const camOff = (s) => camOp(s) === 0;
+function camOpShow() { const v = camOp(tw); $('twOp').value = v; $('twOpv').textContent = v ? v + '%' : 'Off'; }
+$('twOp').oninput = () => {
+  if (!tw.cam) return;
+  const was = camOp(tw), v = +$('twOp').value;
+  localStorage.setItem('camOp:' + tw.cam.name, String(v)); $('twOpv').textContent = v ? v + '%' : 'Off';
+  if (!was !== !v) buildProj(tw);   // turned off / back on: drop or make the map picture
+  else if (tw.proj) tw.proj.t = -1;  // redraw the current frame at the new strength (paused video too)
+};
 function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet's are only shown when s.show
   const id = s === tw ? 'twProj' : s.layer;
   if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(id)) map.removeSource(id);
   s.proj = null;
-  if (!s.view || (s !== tw && !s.show)) return;
+  if (!s.view || (s !== tw && !s.show) || !camOp(s)) return;   // Off for this camera: nothing on the map
   const V = s.view, H = s.fit.H;
   // ground footprint of the trusted part of the picture, as an axis-aligned box in local meters
   const v0 = V.cut;   // pixels above the horizon cut are not ground
@@ -723,7 +734,7 @@ function drawProj(s, v) {   // warp the current video frame onto s's ground pict
     if (G.cv.width !== cv.width || G.cv.height !== cv.height) { G.cv.width = cv.width; G.cv.height = cv.height; }
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v);
     gl.uniformMatrix3fv(G.Hi, false, P.Hi); gl.uniform4fv(G.box, P.box); gl.uniform2fv(G.cs, [cv.width, cv.height]);  gl.uniform3fv(G.img, P.img);
-    gl.uniform1f(G.op, $('twOp').value / 100);
+    gl.uniform1f(G.op, camOp(s) / 100);
     gl.uniform2fv(G.tp, P.tp); gl.uniform1f(G.tn, P.tn);
     // auto-exposure: night feeds are near-black on the map, so lift them toward a mid mean.
     // Measured on a 64x48 downscale (cheap), smoothed per camera so PTZ swings don't flicker.
@@ -1338,7 +1349,7 @@ async function autoChain(c) {
 // ---------- wiring ----------
 function twinOpenCam(c) {   // called by openCam: load this camera's saved calibration, or ask for help
   cancelAuto(); autoMsg(''); helpOpen(false);
-  stopTwin(); tw.cam = c; tw.pairs = []; tw.pend = null; tw.fit = null; tw.view = null; tw.calib = false;
+  stopTwin(); tw.cam = c; camOpShow(); tw.pairs = []; tw.pend = null; tw.fit = null; tw.view = null; tw.calib = false;
   tw.camP = tw.autoP = null; tw.pins = []; tw.lines = [];
   $('twMove').disabled = true; moveOpen(false);
   $('twAdj').disabled = true; adjOpen(false);
