@@ -659,7 +659,10 @@ function drawProj(s, v) {   // warp the current video frame onto s's ground pict
     gl.uniform2fv(G.tp, P.tp); gl.uniform1f(G.tn, P.tn);
     // auto-exposure: night feeds are near-black on the map, so lift them toward a mid mean.
     // Measured on a 64x48 downscale (cheap), smoothed per camera so PTZ swings don't flicker.
-    gl.uniform1f(G.gain, frameGain(s, v));
+    // (the readback stalls the GPU, so it is measured at most twice a second per camera)
+    const now = performance.now();
+    if (!(now - (s.gainT || 0) < 500)) { s.gainT = now; s.gainV = frameGain(s, v); }
+    gl.uniform1f(G.gain, s.gainV);
     gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     P.ctx.clearRect(0, 0, cv.width, cv.height); P.ctx.drawImage(G.cv, 0, 0);
