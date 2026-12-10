@@ -265,7 +265,7 @@ const FC = (features) => ({ type: 'FeatureCollection', features });
 // 'style.load', not 'load': 'load' waits for every aerial tile, which on a slow connection can take long enough
 // that the user clicks first and the road layers don't exist yet
 let mapReadyFn; const mapReady = new Promise((r) => { mapReadyFn = r; });
-map.once('style.load', () => {
+map.once('style.load', async () => {
   map.addSource('roads', { type: 'geojson', data: FC([]) });
   map.addSource('lanes', { type: 'geojson', data: FC([]) });
   map.addSource('bld', { type: 'geojson', data: FC([]) });
@@ -319,17 +319,38 @@ map.once('style.load', () => {
   map.on('click', 'jn', (e) => openProps(String(e.features[0].properties.id)));
   map.on('mouseenter', 'jn', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'jn', () => { map.getCanvas().style.cursor = ''; });
-  loadArea(T98_SAMPLE);
+  await restoreArea();   // the last area that was simulated, or the built-in Fairfax sample on first run
   requestAnimationFrame(frame);
   mapReadyFn();
 });
 
 // ---------- area ----------
+// ---------- remember the last simulated area ----------
+// the roads being simulated (source OSM data + buildings + any road edits) are kept on disk by serve.js
+// (data/lastarea.json), so a reload reopens driving the same network instead of making the user load it again.
+// Saved on every loadArea and every edit (debounced); restoreArea() reads it back at startup.
+let saveTimer = 0;
+function saveArea() {
+  if (!A || !A.raw) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const d = { name: A.raw.name, bbox: A.raw.bbox, osm: A.raw.osm, buildings: A.raw.buildings, edits: A.edits };
+    fetch('lastarea', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) }).catch(() => {});
+  }, 500);
+}
+async function restoreArea() {
+  let d = null;
+  try { const r = await fetch('lastarea', { cache: 'no-store' }); if (r.ok) d = await r.json(); } catch (e) {}
+  if (!d || !Array.isArray(d.bbox) || !d.osm || !Array.isArray(d.osm.elements)) d = T98_SAMPLE;   // first run / no server: the built-in Fairfax sample
+  loadArea(d);
+  if (Array.isArray(d.edits) && d.edits.length) { A.edits = d.edits; rebuild(); }   // closures / signal edits come back with the area
+}
 function loadArea(d) {
   const oldProj = A && A.proj;   // the metric plane is re-anchored to the new bbox's center below: remember the old one
   const base = osmToBase(d.osm, d.bbox);
   const net = buildNet(base);
   A = { name: d.name, base, net, net0: net, edits: [], proj: base.proj };
+  A.raw = d;   // keep the source data so the last area can be re-saved to disk on every change
   // Demand comes from the roads themselves: every road entering the map brings lanes x a per-lane rush-hour flow for
   // its class (osm.js PER_LANE), so a 5-lane freeway gets ~5x a ramp and far more than a side street. The Traffic
   // slider is the share of that rush hour. (It used to be one total split by road rank: the Katy Fwy got ~1/3 of
@@ -378,6 +399,7 @@ function loadArea(d) {
   drawEdits();
   reset();
   if (window.twinReanchor) twinReanchor(oldProj);   // plane moved: keep any open camera session glued to its true spot
+  saveArea();
 }
 
 // ---------- live data (Maryland CHART / MDOT WZDx via serve.js; view only, nothing stored) ----------
@@ -554,6 +576,7 @@ function rebuild() {
   A.net = buildNet(A.base, A.edits);
   drawEdits();
   reset();
+  saveArea();
 }
 function editedNodes() {
   const s = new Set();

@@ -118,7 +118,25 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(body);
     }
-    if (u.pathname === '/osm') {
+    // GET/POST /lastarea - the last area being simulated (roads + buildings + edits), kept on disk so a reload
+// reopens driving the same network instead of fetching it again. POST body is the whole area JSON.
+const LAST = path.join(ROOT, 'data', 'lastarea.json');
+if (u.pathname === '/lastarea') {
+  if (req.method === 'POST') {
+    const chunks = []; let n = 0;
+    for await (const c of req) { n += c.length; if (n > 60e6) { res.writeHead(413); return res.end('too big'); } chunks.push(c); }
+    const body = Buffer.concat(chunks).toString('utf8');
+    JSON.parse(body);   // refuse garbage: a half-write must never become the saved area
+    fs.mkdirSync(path.dirname(LAST), { recursive: true });
+    const tmp = LAST + '.tmp'; fs.writeFileSync(tmp, body); fs.renameSync(tmp, LAST);   // atomic: readers never see a half file
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end('{"ok":1}');
+  }
+  if (fs.existsSync(LAST)) { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return fs.createReadStream(LAST).pipe(res); }
+  res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  return res.end('{"error":"no saved area yet"}');
+}
+if (u.pathname === '/osm') {
       const bbox = (u.searchParams.get('bbox') || '').split(',').map(Number);
       if (bbox.length !== 4 || bbox.some(isNaN) || bbox[2] - bbox[0] > 0.1 || bbox[3] - bbox[1] > 0.1) { res.writeHead(400); return res.end('bbox=s,w,n,e (max 0.1 deg)'); }
       const o = await osm(bbox, u.searchParams.get('bld') === '1');
