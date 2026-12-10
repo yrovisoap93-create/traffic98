@@ -78,7 +78,8 @@
     .window.float > .window-body { overflow: auto; min-height: 0; }
     #ctl { max-height: 58dvh; }
   }
-  #cam.novid #camV, #cam.novid #camI { display: none !important; }
+  .window.float.maxed > .window-body { overflow: auto; flex: 1; min-height: 0; }
+  .window.float.maxed { display: flex; flex-direction: column; }
   /* phone: the camera window is a sheet docked at the bottom with a small picture, so the map above it
      (where the video is laid onto the roads) stays visible for tuning */
   @media (max-width: 760px) and (pointer: coarse) {
@@ -93,7 +94,7 @@
 <div class="window float" id="ctl" style="left: 12px; top: 12px; width: 330px">
   <div class="title-bar">
     <div class="title-bar-text" id="title">Traffic98 - Map</div>
-    <div class="title-bar-controls"><button aria-label="Minimize" id="minCtl"></button><button aria-label="Maximize"></button><button aria-label="Close"></button></div>
+    <div class="title-bar-controls"><button aria-label="Minimize" id="minCtl"></button><button aria-label="Maximize" id="maxCtl"></button><button aria-label="Close"></button></div>
   </div>
   <div class="window-body" style="margin: 2px 3px 3px" id="ctlBody">
     <div class="menu" id="menubar">
@@ -203,7 +204,7 @@
     <div class="title-bar-text" id="camT">Camera</div>
     <div class="title-bar-controls"><button aria-label="Minimize" id="camMin" title="Hide / show the video (keeps the controls)"></button><button aria-label="Close" id="cX"></button></div>
   </div>
-  <div class="window-body" style="margin: 2px 3px 3px">
+  <div class="window-body" style="margin: 2px 3px 3px" id="camBody">
     <video id="camV" muted autoplay playsinline loop style="width: 100%; background: #000; display: block; aspect-ratio: 4/3"></video>
     <img id="camI" alt="" hidden style="width: 100%; background: #000; display: block; aspect-ratio: 4/3; object-fit: contain">
     <p class="note" id="camS">Live view only - nothing is recorded.</p>
@@ -511,7 +512,7 @@ function openCam(i) {   // one of the 'Live data' cameras near the area (Marylan
 // c: { name, streamUrl (HLS .m3u8 or .mp4) | null, img (still) | null, lon, lat, credit }
 let camTimer = null;
 function showCam(c) {
-  $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera - ' + c.name;
+  $('cam').hidden = false; if (window.camWin) camWin.restore(); fitOnScreen($('cam')); $('camT').textContent = 'Camera - ' + c.name;
   $('camS').textContent = 'Connecting... (live view only - nothing is recorded)';
   if (hls) { hls.destroy(); hls = null; }
   clearInterval(camTimer); camTimer = null;
@@ -589,7 +590,7 @@ async function loadAllCams() {
 }
 async function openCamAt(i) {
   if (typeof tw !== 'undefined' && tw.help && tw.help.mode) return;   // marking a camera's spot: the click is for that
-  $('cam').hidden = false; fitOnScreen($('cam')); $('camT').textContent = 'Camera'; $('camS').textContent = 'Looking up camera...';
+  $('cam').hidden = false; if (window.camWin) camWin.restore(); fitOnScreen($('cam')); $('camT').textContent = 'Camera'; $('camS').textContent = 'Looking up camera...';
   try {
     const r = await fetch(`cam?v=${CAMV}&i=${i}`);
     if (r.status === 409) { await loadAllCams(); $('camS').textContent = 'The camera list was just refreshed - click the camera again.'; return; }
@@ -876,8 +877,30 @@ $('camNear').onclick = nearestCam;
 map.on('moveend', () => camStat());
 $('vBld').onchange = () => map.setLayoutProperty('bld', 'visibility', $('vBld').checked ? 'visible' : 'none');
 $('vTer').onchange = () => map.setTerrain($('vTer').checked ? { source: 'dem', exaggeration: 1.0 } : null);
-$('minCtl').onclick = () => { $('ctlBody').hidden = !$('ctlBody').hidden; };
-$('minDiag').onclick = () => { $('diagBody').hidden = !$('diagBody').hidden; };
+// Win98 title buttons. Minimize only ever minimizes; the way back is Restore (on the main window the middle button,
+// on two-button windows the minimize button turns into Restore). Maximize fills the screen; Restore undoes either.
+function winMin(w, body, minBtn, midBtn) {
+  const st = { min: false, max: false, saved: null };
+  const paint = () => {
+    body.hidden = st.min;
+    if (midBtn) { midBtn.setAttribute('aria-label', st.min || st.max ? 'Restore' : 'Maximize'); minBtn.disabled = st.min; }
+    else minBtn.setAttribute('aria-label', st.min ? 'Restore' : 'Minimize');
+    w.classList.toggle('maxed', st.max);
+  };
+  const unmax = () => { if (st.max) { st.max = false; w.style.cssText = st.saved; } };
+  const restore = () => { st.min = false; unmax(); paint(); requestAnimationFrame(() => clampWin(w)); };
+  minBtn.onclick = () => { if (!midBtn && st.min) return restore(); unmax(); st.min = true; paint(); };
+  if (midBtn) midBtn.onclick = () => {
+    if (st.min || st.max) return restore();
+    st.saved = w.style.cssText; st.max = true;
+    Object.assign(w.style, { left: '0px', top: '0px', right: 'auto', bottom: 'auto', width: '100vw', height: '100dvh', boxSizing: 'border-box', maxWidth: 'none', maxHeight: 'none' });
+    paint();
+  };
+  w.addEventListener('dblclick', (e) => { if (e.target.closest('.title-bar') && !e.target.closest('button')) (st.min ? restore : minBtn.onclick)(); });
+  return { restore, get min() { return st.min; } };
+}
+winMin($('ctl'), $('ctlBody'), $('minCtl'), $('maxCtl'));
+winMin($('diag'), $('diagBody'), $('minDiag'));
 $('editBtn').onclick = () => {
   editMode = !editMode;
   $('editBtn').classList.toggle('on', editMode);
@@ -1169,7 +1192,8 @@ for (const w of document.querySelectorAll('.window.float')) {
 // keep every window reachable: a title bar dragged (or saved on a bigger screen) off the edge comes back on screen,
 // on load, on rotate/resize, and whenever a window opens
 function clampWin(w) {
-  if (w.hidden) return;
+  if (w.hidden || w.classList.contains('maxed')) return;
+  if (w.style.bottom && w.style.bottom !== 'auto') { w.style.top = 'auto'; return; }   // bottom-docked sheet: grows/shrinks from the bottom edge
   const r = w.getBoundingClientRect(), W = innerWidth, H = innerHeight;
   const L = Math.min(Math.max(0, r.left), Math.max(0, W - Math.min(r.width, W))), T = Math.min(Math.max(0, r.top), Math.max(0, H - 40));
   if (Math.abs(L - r.left) > 0.5 || Math.abs(T - r.top) > 0.5) { w.style.left = L + 'px'; w.style.top = T + 'px'; w.style.right = 'auto'; }
@@ -1177,7 +1201,7 @@ function clampWin(w) {
 const clampAll = () => document.querySelectorAll('.window.float').forEach(clampWin);
 if (innerWidth < 760 && matchMedia('(pointer: coarse)').matches) $('diag').hidden = true;   // phone: map first (View menu brings Diagnose back)
 clampAll(); addEventListener('resize', clampAll);
-$('camMin').onclick = () => $('cam').classList.toggle('novid');
+window.camWin = winMin($('cam'), $('camBody'), $('camMin'));
 // keep the map's centre (fly-tos, the camera's own spot) in the part of the screen the camera sheet doesn't cover
 new ResizeObserver(() => {
   const w = $('cam'), r = w.getBoundingClientRect();
