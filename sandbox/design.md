@@ -40,3 +40,10 @@
   the old drag-the-warp-dots editor, which lost drags and fought the touch-up.
 - Traffic-lines opacity slider (roads + lanes line-opacity): live on input, saved on change (twin:linesOp),
   re-applied after style load. Fades the paint under the video when the lines clutter the picture.
+
+### Area changes keep the session glued (twinReanchor)
+- `loadArea` re-anchors the metric plane to the new bbox's center, so session locals (camera pose, auto pose,
+  warp pins, calibration-pair ground points) would land tens of km off in the new area (measured: 32 km).
+- `twinReanchor(oldProj)` in twinui.js round-trips them through lon/lat (osmLonLat on the old plane, toXYp on
+  the new) and rebuilds the fit + overlay with `setCamModel(..., save=false)` - no storage write, so a save
+  after the area change can never bake the plane shift in. No-op with no session open.

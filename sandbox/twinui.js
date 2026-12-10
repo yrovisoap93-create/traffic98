@@ -654,6 +654,20 @@ function stopTwin(keep = true) {
   TW = null; tw.dets = [];
   $('twGo').textContent = 'Start twin'; $('twGo').disabled = !tw.view;
 }
+// loadArea re-anchors the metric plane to the new bbox's center, but this session's local coords
+// (camera pose, auto pose, warp points, and the fit/overlay built from them) are in the OLD plane.
+// Round-trip them through geo so the camera stays glued to its true spot - and so a save after the
+// area change can never bake the plane shift into storage. Nothing to re-anchor with no session open.
+function twinReanchor(oldProj) {
+  if (!oldProj || !A || !A.proj || !tw.camP) return;
+  const mv = (x, y) => { const g = toXYp(...osmLonLat(oldProj, x, y)); return [g.x, g.y]; };
+  let g = mv(tw.camP.x, tw.camP.y); tw.camP.x = g[0]; tw.camP.y = g[1];
+  if (tw.autoP) { g = mv(tw.autoP.x, tw.autoP.y); tw.autoP.x = g[0]; tw.autoP.y = g[1]; }
+  tw.pins.forEach((q) => { g = mv(q.gnd[0], q.gnd[1]); q.gnd[0] = g[0]; q.gnd[1] = g[1]; });
+  (tw.pairs || []).forEach((q) => { if (q.gnd) { g = mv(q.gnd[0], q.gnd[1]); q.gnd[0] = g[0]; q.gnd[1] = g[1]; } });
+  if (tw.view) setCamModel(tw.camP, tw.view.W, tw.view.H, false);   // rebuild fit + overlay from the re-anchored pose, save nothing
+  if (tw.move) moveMarks();
+}
 // called by the page's sim loop after every step
 function twinStep() { if (TW && TW.S === S) twinSync(TW, S.t); }
 function twinReset() { stopTwin(false); }

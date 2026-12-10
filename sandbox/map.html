@@ -315,6 +315,7 @@ map.once('style.load', () => {
 
 // ---------- area ----------
 function loadArea(d) {
+  const oldProj = A && A.proj;   // the metric plane is re-anchored to the new bbox's center below: remember the old one
   const base = osmToBase(d.osm, d.bbox);
   const net = buildNet(base);
   A = { name: d.name, base, net, net0: net, edits: [], proj: base.proj };
@@ -365,6 +366,7 @@ function loadArea(d) {
   vphOut();
   drawEdits();
   reset();
+  if (window.twinReanchor) twinReanchor(oldProj);   // plane moved: keep any open camera session glued to its true spot
 }
 
 // ---------- live data (Maryland CHART / MDOT WZDx via serve.js; view only, nothing stored) ----------
