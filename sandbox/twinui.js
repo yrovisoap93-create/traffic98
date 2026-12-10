@@ -37,6 +37,7 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
     <button id="twMove" disabled>Move on map...</button>
     <button id="twAdj" disabled>Adjust view...</button>
     <button id="twCal">Points...</button>
+    <button id="twTrim">Trim video...</button>
     <button id="twGo" disabled>Start twin</button>
   </div>
   <p class="note" id="twAutoMsg" hidden></p>
@@ -66,6 +67,10 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
     <p class="note" id="twMsg"></p>
     <div class="btns"><button id="twUndo">Undo point</button><button id="twClear">Clear all</button><button id="twDone">Done</button></div>
   </div>
+  <div id="twTrimBox" hidden>
+    <p class="note" id="twTrimMsg">Drag a rectangle on the picture: what's inside is kept, what's outside is cut from the display, the warp onto the map and the calibration.</p>
+    <div class="btns"><button id="twTrimReset">Reset trim</button><button id="twTrimDone">Done</button></div>
+  </div>
   <div class="row" style="margin-top:4px"><label for="twOp">Video on map</label>
     <input type="range" id="twOp" min="0" max="100" value="75" style="flex:1"></div>
   <div class="row" style="margin-top:4px"><label for="twLinesOp">Traffic lines</label>
@@ -76,7 +81,8 @@ $('camV').parentElement.style.position = 'relative';
 let TW = null;            // running twin (twin.js state)
 const tw = { cam: null, pairs: [], pend: null, fit: null, view: null, calib: false, gl: null, model: null, dets: [], busy: false,
   camP: null, autoP: null, pins: [], lines: [], run: 0,
-  views: [], vi: -1, ptz: newPtz(), move: false, marks: [], mdrag: null, madd: false, adj: false };
+  views: [], vi: -1, ptz: newPtz(), move: false, marks: [], mdrag: null, madd: false, adj: false,
+  trim: null, trimMode: false, tdrag: null };
 function newPtz() { return { ref: null, base: 0, moving: 0, last: null, busy: false, held: null, touchT: 0 }; }
 const say = (s, m) => { if (s === tw) autoMsg(m); else s.msg = m; };
 
@@ -91,6 +97,7 @@ MENUS.twfile = () => [
 MENUS.twedit = () => [
   ['Adjust view...', () => $('twAdj').click(), '', $('twAdj').disabled],
   ['Move on map...', () => $('twMove').click(), '', $('twMove').disabled],
+  ['Trim video...', () => $('twTrim').click(), '', false],
   '-',
   ['Back to last good', () => $('twUndoAim').click(), '', $('twPtzBox').hidden],
 ];
@@ -105,10 +112,43 @@ function vidRect() {   // where the picture is drawn inside the <video> box (obj
   const k = Math.min(bw / W, bh / H);
   return { W, H, k, ox: (bw - W * k) / 2, oy: (bh - H * k) / 2 };
 }
+// Trim = a keep-rectangle on the source frame, normalised 0-1 as [x0, y0, x1, y1]. It cuts the same pixels out of
+// the display (clip-path on video + overlay), the warp onto the map (shader discard + ground footprint) and every
+// pixel consumer (calibration clicks, detector, exposure). null = whole frame.
+function trimPx(s = tw) {
+  const t = s.trim;
+  if (!t) return null;
+  // normalized to the source frame, so the video's own dimensions decide - works before any calibration exists
+  const v = $('camV'), W = v.videoWidth || 640, H = v.videoHeight || 480;
+  return { x0: t[0] * W, y0: t[1] * H, x1: t[2] * W, y1: t[3] * H };
+}
+let TRIMCLIP = '';
+function applyTrimClip() {   // hide the cut pixels of the video AND of the overlay canvas sitting on it
+  const v = $('camV'), ov = $('twOv');
+  let css = '';
+  if (!tw.trimMode && tw.trim) {
+    const t = trimPx(), r = vidRect();
+    css = `inset(${r.oy + t.y0 * r.k}px ${Math.max(0, v.clientWidth - r.ox - t.x1 * r.k)}px ${Math.max(0, v.clientHeight - r.oy - t.y1 * r.k)}px ${r.ox + t.x0 * r.k}px)`;
+  }
+  if (css !== TRIMCLIP) { TRIMCLIP = css; v.style.clipPath = css; ov.style.clipPath = css; }
+}
+const TRIMCV = { cv: null, ctx: null };
+function trimCanvas(v, t) {   // a canvas holding only the kept region, so the detector never sees cut pixels
+  if (!TRIMCV.cv) { TRIMCV.cv = document.createElement('canvas'); TRIMCV.ctx = TRIMCV.cv.getContext('2d'); }
+  const w = Math.max(2, Math.round(t.x1 - t.x0)), h = Math.max(2, Math.round(t.y1 - t.y0));
+  if (TRIMCV.cv.width !== w || TRIMCV.cv.height !== h) { TRIMCV.cv.width = w; TRIMCV.cv.height = h; }
+  TRIMCV.ctx.drawImage(v, t.x0, t.y0, w, h, 0, 0, w, h);
+  return TRIMCV.cv;
+}
+function detectT(v, n, th) {   // detect on the kept region only, boxes shifted back to source pixels
+  const t = trimPx();
+  return detect(t ? trimCanvas(v, t) : v, n, th).then((ps) =>
+    t ? ps.map((p) => ({ ...p, bbox: [p.bbox[0] + t.x0, p.bbox[1] + t.y0, p.bbox[2], p.bbox[3]] })) : ps);
+}
 $('camV').addEventListener('click', (e) => {
   if (!tw.calib) return;
-  const r = vidRect(), u = (e.offsetX - r.ox) / r.k, v = (e.offsetY - r.oy) / r.k;
-  if (u < 0 || v < 0 || u > r.W || v > r.H) return;
+  const r = vidRect(), u = (e.offsetX - r.ox) / r.k, v = (e.offsetY - r.oy) / r.k, t = trimPx();
+  if (u < (t ? t.x0 : 0) || v < (t ? t.y0 : 0) || u > (t ? t.x1 : r.W) || v > (t ? t.y1 : r.H)) return;
   tw.pend = [u, v];
   calMsg();
 });
@@ -178,6 +218,12 @@ function drawOverlay() {
     if (tw.pend) { const [x, y] = P(...tw.pend); c.strokeStyle = '#f0f'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.stroke(); }
   }
   if (tw.view && tw.view.cut > 0) { c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(0, 0, ov.width, r.oy + tw.view.cut * r.k); }
+  applyTrimClip();
+  const tp = trimPx();
+  if (tp) { const [x0, y0] = P(tp.x0, tp.y0), [x1, y1] = P(tp.x1, tp.y1);
+    c.strokeStyle = '#00e5ff'; c.setLineDash([5, 3]); c.strokeRect(x0, y0, x1 - x0, y1 - y0); c.setLineDash([]); }
+  if (tw.tdrag && tw.tdrag[1]) { const [x0, y0] = P(tw.tdrag[0][0], tw.tdrag[0][1]), [x1, y1] = P(tw.tdrag[1][0], tw.tdrag[1][1]);
+    c.strokeStyle = '#ff00ff'; c.strokeRect(x0, y0, x1 - x0, y1 - y0); }
   for (const d of tw.dets) {
     const [x, y] = P(d.bx, d.by);
     c.strokeStyle = d.ok ? '#00e5ff' : '#888'; c.strokeRect(x, y, d.bw * r.k, d.bh * r.k);
@@ -205,7 +251,7 @@ async function autoCalCore(c, v, alive, msg, boxes = () => {}, onWorker = () => 
     const t = performance.now() / 1000 - t0, f0 = performance.now();
     if (t >= 90 || (t >= 45 && n >= 25)) break;
     let preds = [];
-    if (!v.paused) try { preds = await detect(v, 40, 0.3); } catch (err) { console.error(err); }
+    if (!v.paused) try { preds = await detectT(v, 40, 0.3); } catch (err) { console.error(err); }
     if (!alive()) { boxes([]); return null; }
     const dets = [], bx = [];
     for (const q of preds) {
@@ -281,11 +327,12 @@ function setCamModel(p, W, H, save = true, s = tw) {
 function saveViews(s = tw) {
   if (!s.cam || s.vi < 0) return;
   const v = s.views[s.vi];   // top level = the view in use now (what older saves had), plus every known view
-  localStorage.setItem('twin:' + s.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: s.vi, manual: !!v.manual, swings: s.swings || null,
+  localStorage.setItem('twin:' + s.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: s.vi, manual: !!v.manual, swings: s.swings || null, trim: s.trim || null,
     views: s.views.slice(-8).map((q) => ({ cam: q.cam, auto: q.auto, pins: q.pins, W: q.W, H: q.H, thumb: q.thumb, base: q.base, t: q.t, manual: !!q.manual })) }));
 }
 function loadCamModel(saved, s = tw) {
   s.swings = saved.swings || null;   // PTZ: the user's marked view centers [[lon, lat], ...]
+  s.trim = saved.trim || null;   // the keep-rectangle survives the reload like every other view edit
   s.views = saved.views && saved.views.length ? saved.views : [{ cam: saved.cam, auto: saved.auto, pins: saved.pins, W: saved.W, H: saved.H, manual: saved.manual }];
   s.vi = Math.min(s.views.length - 1, saved.vi == null ? 0 : saved.vi);
   useView(s.vi, false, s);
@@ -536,14 +583,14 @@ $('twLinesOp').addEventListener('change', () => linesOpApply(true));
 // One WebGL context does the warp for every camera; each camera's ground picture is a plain 2D canvas it's copied into.
 const VS = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
 const FSH = `precision highp float;
-uniform sampler2D tex; uniform mat3 Hi; uniform vec4 box; uniform vec2 cs; uniform vec3 img; uniform float op; uniform float gain;
+uniform sampler2D tex; uniform mat3 Hi; uniform vec4 box; uniform vec2 cs; uniform vec3 img; uniform vec4 trim; uniform float op; uniform float gain;
 void main(){
   vec2 f = gl_FragCoord.xy / cs;
   vec3 g = vec3(box.x + f.x * (box.z - box.x), box.y + f.y * (box.w - box.y), 1.0);
   vec3 q = Hi * g;
   if (q.z <= 0.0) discard;
   vec2 uv = q.xy / q.z;
-  if (uv.x < 0.0 || uv.y < img.z || uv.x > img.x || uv.y > img.y) discard;
+  if (uv.x < trim.x || uv.x > trim.z || uv.y < trim.y || uv.y > trim.w || uv.y < img.z || uv.x < 0.0 || uv.y < 0.0 || uv.x > img.x || uv.y > img.y) discard;
   gl_FragColor = vec4(texture2D(tex, uv / img.xy).rgb * gain, 1.0) * op;
 }`;
 let WARP = null;
@@ -559,7 +606,7 @@ function warpGL() {
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const u = (n) => gl.getUniformLocation(pr, n);
-  return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op'), gain: u('gain') });
+  return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), trim: u('trim'), op: u('op'), gain: u('gain') });
 }
 function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet's are only shown when s.show
   const id = s === tw ? 'twProj' : s.layer;
@@ -569,13 +616,15 @@ function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet'
   if (!s.view || (s !== tw && !s.show)) return;
   const V = s.view, H = s.fit.H;
   // ground footprint of the trusted part of the picture, as an axis-aligned box in local meters
-  const pts = [[0, V.cut], [V.W, V.cut], [V.W, V.H], [0, V.H], [V.W / 2, V.cut]].map(([u, v]) => applyH(H, u, v)).filter((g) => g.w > 0);
+  const tp = s.trim ? [s.trim[0] * V.W, s.trim[1] * V.H, s.trim[2] * V.W, s.trim[3] * V.H] : [0, V.cut, V.W, V.H];
+  const v0 = Math.max(tp[1], V.cut);   // the footprint follows the trim: cut pixels are no longer ground
+  const pts = [[tp[0], v0], [tp[2], v0], [tp[2], tp[3]], [tp[0], tp[3]], [(tp[0] + tp[2]) / 2, v0]].map(([u, v]) => applyH(H, u, v)).filter((g) => g.w > 0);
   const xs = pts.map((g) => g.x), ys = pts.map((g) => g.y);
   const box = [Math.min(...xs) - 2, Math.min(...ys) - 2, Math.max(...xs) + 2, Math.max(...ys) + 2];
   const cv = document.createElement('canvas'), sz = s === tw ? 1024 : 768, ar = (box[2] - box[0]) / (box[3] - box[1]);
   cv.width = ar >= 1 ? sz : Math.round(sz * ar); cv.height = ar >= 1 ? Math.round(sz / ar) : sz;
   const Hi = V.Hi;   // row-major 3x3 -> GLSL column-major
-  s.proj = { cv, ctx: cv.getContext('2d'), box, Hi: [Hi[0], Hi[3], Hi[6], Hi[1], Hi[4], Hi[7], Hi[2], Hi[5], Hi[8]], img: [V.W, V.H, V.cut], t: -1 };
+  s.proj = { cv, ctx: cv.getContext('2d'), box, Hi: [Hi[0], Hi[3], Hi[6], Hi[1], Hi[4], Hi[7], Hi[2], Hi[5], Hi[8]], img: [V.W, V.H, V.cut], trim: tp, t: -1 };
   const ll = (x, y) => osmLonLat(A.proj, x, y);
   try {
     map.addSource(id, { type: 'canvas', canvas: cv, animate: true,
@@ -596,7 +645,7 @@ function drawProj(s, v) {   // warp the current video frame onto s's ground pict
     const G = warpGL(), gl = G.gl, { cv } = P;
     if (G.cv.width !== cv.width || G.cv.height !== cv.height) { G.cv.width = cv.width; G.cv.height = cv.height; }
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v);
-    gl.uniformMatrix3fv(G.Hi, false, P.Hi); gl.uniform4fv(G.box, P.box); gl.uniform2fv(G.cs, [cv.width, cv.height]); gl.uniform3fv(G.img, P.img);
+    gl.uniformMatrix3fv(G.Hi, false, P.Hi); gl.uniform4fv(G.box, P.box); gl.uniform2fv(G.cs, [cv.width, cv.height]);  gl.uniform3fv(G.img, P.img); gl.uniform4fv(G.trim, P.trim);
     gl.uniform1f(G.op, $('twOp').value / 100);
     // auto-exposure: night feeds are near-black on the map, so lift them toward a mid mean.
     // Measured on a 64x48 downscale (cheap), smoothed per camera so PTZ swings don't flicker.
@@ -610,7 +659,8 @@ const LUM = { cv: null, ctx: null };
 function frameGain(s, v) {   // exposure multiplier so a dark frame lands near mid-grey; 1 for daylight
   try {
     if (!LUM.cv) { LUM.cv = document.createElement('canvas'); LUM.cv.width = 64; LUM.cv.height = 48; LUM.ctx = LUM.cv.getContext('2d', { willReadFrequently: true }); }
-    LUM.ctx.drawImage(v, 0, 0, 64, 48);
+    const tp = trimPx(s), vw = v.videoWidth || 64, vh = v.videoHeight || 48;
+    LUM.ctx.drawImage(v, tp ? tp.x0 : 0, tp ? tp.y0 : 0, tp ? tp.x1 - tp.x0 : vw, tp ? tp.y1 - tp.y0 : vh, 0, 0, 64, 48);
     const d = LUM.ctx.getImageData(0, 0, 64, 48).data;
     let sum = 0;
     for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
@@ -619,6 +669,46 @@ function frameGain(s, v) {   // exposure multiplier so a dark frame lands near m
     return Math.min(4, Math.max(1, 0.45 / Math.max(s.lum, 0.02)));
   } catch (e) { return 1; }   // tainted frame or no 2D readback: leave exposure alone
 }
+
+// ---------- trim: drag a keep-rectangle on the live picture ----------
+$('twTrim').onclick = () => {
+  tw.trimMode = !tw.trimMode;
+  $('twTrimBox').hidden = !tw.trimMode;
+  if (!tw.trimMode) { tw.tdrag = null; applyTrimClip(); }
+  $('twTrimMsg').textContent = tw.trimMode
+    ? 'Drag a rectangle on the picture: what is inside is kept, what is outside is cut from the display, the warp onto the map and the calibration.'
+    : ($('twTrimMsg').dataset.msg || 'Drag a rectangle on the picture.');
+};
+$('twTrimDone').onclick = () => { tw.trimMode = false; tw.tdrag = null; $('twTrimBox').hidden = true; applyTrimClip(); };
+$('twTrimReset').onclick = () => {
+  tw.trim = null; applyTrimClip(); buildProj(tw); saveViews(tw);
+  $('twTrimMsg').textContent = 'Trim reset - the whole frame is back.';
+};
+function trimCommit(a, b) {   // normalise the dragged rectangle into this camera's trim, then re-cut everything
+  const r = vidRect(), W = r.W, H = r.H;
+  let x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+  if (x1 - x0 < 8 || y1 - y0 < 8) { $('twTrimMsg').textContent = 'Too small - drag a bigger rectangle.'; return; }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+  tw.trim = [x0 / W, y0 / H, x1 / W, y1 / H];
+  applyTrimClip(); buildProj(tw); saveViews(tw);
+  $('twTrimMsg').textContent = `Kept ${Math.round(x1 - x0)}x${Math.round(y1 - y0)} px of ${W}x${H}. Cut pixels are out of the display, the map warp and the calibration.`;
+}
+$('camV').addEventListener('mousedown', (e) => {
+  if (!tw.trimMode) return;   // crop selection must work on a raw feed, before any calibration exists
+  e.preventDefault();
+  const r = vidRect();
+  tw.tdrag = [[(e.offsetX - r.ox) / r.k, (e.offsetY - r.oy) / r.k], null];
+  const mv = (ev) => {
+    const q = vidRect(), br = $('camV').getBoundingClientRect();
+    tw.tdrag[1] = [(ev.clientX - br.left - q.ox) / q.k, (ev.clientY - br.top - q.oy) / q.k];
+  };
+  const up = () => {
+    window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up);
+    if (tw.tdrag && tw.tdrag[1]) trimCommit(tw.tdrag[0], tw.tdrag[1]);
+    tw.tdrag = null;
+  };
+  window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+});
 
 // ---------- detector + twin ----------
 function loadScript(src) {
@@ -642,7 +732,7 @@ async function detectLoop(W) {
     if (v.readyState >= 2 && !v.paused && S) {
       const t = S.t, r = vidRect();
       let preds = [];
-      try { preds = await detect(v, 40, 0.25); } catch (err) { console.error(err); }
+      try { preds = await detectT(v, 40, 0.25); } catch (err) { console.error(err); }
       if (TW !== W) break;
       tw.dets = []; const dets = [];
       for (const p of preds) {
@@ -1086,6 +1176,7 @@ function twinOpenCam(c) {   // called by openCam: load this camera's saved calib
   $('twMove').disabled = true; moveOpen(false);
   $('twAdj').disabled = true; adjOpen(false);
   tw.views = []; tw.vi = -1; tw.swings = null; tw.ptz = newPtz(); $('twPtzBox').hidden = true;
+  tw.trim = null; tw.trimMode = false; tw.tdrag = null; $('twTrimBox').hidden = true;
   $('twCalBox').hidden = true;
   ensureCamArea(c);   // clicking a camera = its roads load and traffic runs there, without being asked
   const saved = JSON.parse(localStorage.getItem('twin:' + c.name) || 'null');
