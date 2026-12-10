@@ -231,7 +231,7 @@
 <script src="twin.js"></script>
 <script src="autocal.js"></script>
 <script src="linecal.js"></script>
-<script src="data/fairfax.js"></script>
+<script src="data/arlington.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -268,7 +268,7 @@ const map = new maplibregl.Map({
       { id: 'aerial', type: 'raster', source: 'aerial', paint: { 'raster-saturation': -0.25, 'raster-brightness-max': 0.85 } },
     ],
   },
-  center: (SAVED_VIEW && SAVED_VIEW.c) || [-77.3065, 38.846], zoom: SAVED_VIEW ? SAVED_VIEW.z : 16.4,
+  center: (SAVED_VIEW && SAVED_VIEW.c) || [-77.0725, 38.8962], zoom: SAVED_VIEW ? SAVED_VIEW.z : 16,
   pitch: SAVED_VIEW ? SAVED_VIEW.p : 58, bearing: SAVED_VIEW ? SAVED_VIEW.b : -25, maxPitch: 80,
   attributionControl: { compact: false, customAttribution: 'Roads &amp; buildings &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
 });
@@ -339,7 +339,7 @@ map.once('style.load', async () => {
   map.on('click', 'jn', (e) => openProps(String(e.features[0].properties.id)));
   map.on('mouseenter', 'jn', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'jn', () => { map.getCanvas().style.cursor = ''; });
-  await restoreArea();   // the last area that was simulated, or the built-in Fairfax sample on first run
+  await restoreArea();   // the last area that was simulated, or the built-in Rosslyn sample on first run
   requestAnimationFrame(frame);
   mapReadyFn();
 });
@@ -361,7 +361,7 @@ function saveArea() {
 async function restoreArea() {
   let d = null;
   try { const r = await fetch('lastarea', { cache: 'no-store' }); if (r.ok) d = await r.json(); } catch (e) {}
-  if (!d || !Array.isArray(d.bbox) || !d.osm || !Array.isArray(d.osm.elements)) d = T98_SAMPLE;   // first run / no server: the built-in Fairfax sample
+  if (!d || !Array.isArray(d.bbox) || !d.osm || !Array.isArray(d.osm.elements)) d = T98_SAMPLE;   // first run / no server: the built-in Rosslyn sample
   loadArea(d);
   if (Array.isArray(d.edits) && d.edits.length) { A.edits = d.edits; rebuild(); }   // closures / signal edits come back with the area
 }
@@ -1038,7 +1038,7 @@ const MENUS = {
   file: () => [
     ['Find an address...', () => $('q').focus(), 'Ctrl+F'],
     ['Simulate this view', () => $('here').click()],
-    ['Back to Old Town Fairfax', async () => { await mapReady; loadArea(T98_SAMPLE); const [s, w, n, e] = T98_SAMPLE.bbox; map.fitBounds([[w, s], [e, n]], { duration: 1200 }); }],
+    ['Back to Rosslyn (Arlington)', async () => { await mapReady; loadArea(T98_SAMPLE); const [s, w, n, e] = T98_SAMPLE.bbox; map.fitBounds([[w, s], [e, n]], { duration: 1200 }); }],
     '-',
     ['Open road edits...', () => $('editsFile').click()],
     ['Save road edits...', saveEdits, '', !A || !A.edits.length],
