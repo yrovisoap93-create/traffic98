@@ -222,6 +222,11 @@ const CAUSE_COLORS = { none: '#3cb44b', 'red light': '#e6194b', 'junction wait':
 let A = null, S = null, running = true, simSpeed = 5;
 const INSIDE = 0.5;   // share of trips starting inside the map (driveways, lots), not at its edge   // A = loaded area {name, base, net, osm, buildings}
 
+// ---------- reopen where you left off ----------
+// the map view and the floating windows' on-screen positions persist in localStorage (twin:view, twin:win:<id>):
+// saved on map moveend and on drag-end, read back below and in the window drag section near the end of this file
+const SAVED_VIEW = (() => { try { return JSON.parse(localStorage.getItem('twin:view') || 'null'); } catch (e) { return null; } })();
+
 // ---------- map ----------
 const map = new maplibregl.Map({
   container: 'map',
@@ -243,11 +248,17 @@ const map = new maplibregl.Map({
       { id: 'aerial', type: 'raster', source: 'aerial', paint: { 'raster-saturation': -0.25, 'raster-brightness-max': 0.85 } },
     ],
   },
-  center: [-77.3065, 38.846], zoom: 16.4, pitch: 58, bearing: -25, maxPitch: 80,
+  center: (SAVED_VIEW && SAVED_VIEW.c) || [-77.3065, 38.846], zoom: SAVED_VIEW ? SAVED_VIEW.z : 16.4,
+  pitch: SAVED_VIEW ? SAVED_VIEW.p : 58, bearing: SAVED_VIEW ? SAVED_VIEW.b : -25, maxPitch: 80,
   attributionControl: { compact: false, customAttribution: 'Roads &amp; buildings &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+// remember every finished pan/zoom/rotate so the next open lands here
+map.on('moveend', () => {
+  const c = map.getCenter();
+  try { localStorage.setItem('twin:view', JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom(), p: map.getPitch(), b: map.getBearing() })); } catch (e) {}
+});
 
 const FC = (features) => ({ type: 'FeatureCollection', features });
 
@@ -1080,15 +1091,18 @@ addEventListener('keydown', (e) => {
 // the Close buttons on the main windows: Diagnose hides (View menu brings it back); the main window can't go
 for (const b of $('diag').querySelectorAll('[aria-label=Close]')) b.onclick = () => { $('diag').hidden = true; };
 
-// draggable Win98 windows
+// draggable Win98 windows; positions persist (twin:win:<id>) so the app reopens laid out like when it closed
+const saveWinPos = (w) => { try { if (w.id && w.style.left) localStorage.setItem('twin:win:' + w.id, JSON.stringify([w.style.left, w.style.top])); } catch (e) {} };
 for (const w of document.querySelectorAll('.window.float')) {
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('twin:win:' + w.id) || 'null'); } catch (e) { return null; } })();
+  if (saved) { w.style.left = saved[0]; w.style.top = saved[1]; w.style.right = 'auto'; }
   const bar = w.querySelector('.title-bar');
   bar.addEventListener('mousedown', (ev) => {
     if (ev.target.tagName === 'BUTTON') return;
     const r = w.getBoundingClientRect(), ox = ev.clientX - r.left, oy = ev.clientY - r.top;
     w.style.right = 'auto';
     const mv = (e) => { w.style.left = e.clientX - ox + 'px'; w.style.top = e.clientY - oy + 'px'; };
-    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };
+    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); saveWinPos(w); };
     addEventListener('mousemove', mv); addEventListener('mouseup', up);
   });
 }

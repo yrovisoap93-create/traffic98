@@ -57,3 +57,9 @@
 - map.html: the menu wiring loop became `wireMenu(sp)` so any bar can use it; the outside-click close test is
   `.menu` instead of `#menubar`; Alt+letter now opens the menu of the window that has focus (falls back to the
   main bar), the way Win9x did it.
+
+### Reopen where you left off (map.html)
+- Map view (center/zoom/pitch/bearing) saves to `twin:view` on every `moveend`; floating-window on-screen
+  positions save to `twin:win:<id>` on drag-end. On load both are read back before the map is created / before
+  the drag loop runs, so the app reopens looking like it did when it closed. No save (first run) = the original
+  hardcoded defaults.
