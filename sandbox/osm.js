@@ -226,23 +226,30 @@ function osmDemand(net) { return osmEntries(net).reduce((a, b) => a + b.w, 0); }
 // spawn cars at `vph` vehicles/hour spread over the entries (Poisson-ish, deterministic per seed).
 // inside = share of those trips that start inside the map (a driveway, a parking lot) instead of at its edge:
 // on a big map, trips from the edge alone never reach the middle.
+// S.live (optional, set by livedemand.js from the traffic cameras): G = area-wide level, ew / iw = per-source
+// weights (entries / inside roads, base weight x that source's multiplier), eK / iK = sum(new) / sum(base). Every car
+// is tagged with where it came from (c.src 'E:edge' or 'I:edge') so the cameras can tell which sources feed a road.
 function spawnTick(S, vph, maxCars = 600, inside = 0) {
   if (!S.entries) { S.entries = osmEntries(S.net); S.drng = nRng(S.p.seed * 7 + 3); S.reroute = (first, rnd) => osmRoute(S.net, first, rnd); }
+  if (S.live) vph *= S.live.G;
+  const L = S.live && S.live.ew && S.live.ew.length === S.entries.length ? S.live : null;
   if (inside > 0) {
-    S.insideAcc = (S.insideAcc || 0) + (vph * inside / 3600) * S.p.dt;
+    S.insideAcc = (S.insideAcc || 0) + (vph * inside * (L && L.iw ? L.iK : 1) / 3600) * S.p.dt;
     while (S.insideAcc >= 1) { S.insideAcc -= 1; if (S.cars.length < maxCars) spawnInside(S); }
     vph *= 1 - inside;
   }
   if (!S.entries.length) return;
-  S.spawnAcc += (vph / 3600) * S.p.dt;
+  S.spawnAcc += (vph * (L ? L.eK : 1) / 3600) * S.p.dt;
   while (S.spawnAcc >= 1) {
     S.spawnAcc -= 1;
     if (S.cars.length >= maxCars) continue;
-    let x = S.drng() * S.entries.reduce((a, b) => a + b.w, 0), k = 0;
-    while ((x -= S.entries[k].w) > 0) k++;
+    const w = L ? L.ew : S.entries.map((b) => b.w);
+    let x = S.drng() * w.reduce((a, b) => a + b, 0), k = 0;
+    while ((x -= w[k]) > 0 && k < w.length - 1) k++;
     const route = osmRoute(S.net, S.entries[k].id, S.drng);
     if (!route) continue;
     const c = addCar(S, route, 0, 0, 0, false), nl = S.net.edges[route[0]].nl || 1;
+    c.src = 'E:' + S.entries[k].id;
     if (nl > 1) c.lane = Math.floor(S.drng() * nl);
     const arr = (S.on[laneKey(route[0], c.lane)] ||= []);   // s = 0 sorts last: append instead of re-sorting every road
     c.idx = arr.length; arr.push(c);
@@ -262,8 +269,9 @@ function spawnInside(S) {
     S.innerW = S.inner.reduce((a, b) => a + b.w, 0); S.irng = nRng(S.p.seed * 13 + 5);
   }
   if (!S.inner.length) return null;
-  let x = S.irng() * S.innerW, k = 0;
-  while ((x -= S.inner[k].w) > 0) k++;
+  const L = S.live && S.live.iw && S.live.iw.length === S.inner.length ? S.live : null;
+  let x = S.irng() * (L ? L.iwSum : S.innerW), k = 0;
+  while ((x -= L ? L.iw[k] : S.inner[k].w) > 0 && k < S.inner.length - 1) k++;
   const e = net.edges[S.inner[k].id];
   const clear = (n) => (net.junctions.has(n) ? (net.nodes[n].box || S.p.box) / 2 : 0);
   // room to see the junction ahead: >= 30 m and ~4 s at the speed it appears with (a freeway car popping up 30 m
@@ -284,7 +292,7 @@ function spawnInside(S) {
   if (!route) return null;
   const v = (ahead && ahead.s - s < 60 ? 0.3 : 0.7) * (e.vmax || S.p.vmax);
   const c = addCar(S, route, 0, s, v, false);
-  c.lane = lane;
+  c.lane = lane; c.src = 'I:' + e.id;
   arr.splice(at, 0, c);
   for (let i = at; i < arr.length; i++) arr[i].idx = i;
   return c;

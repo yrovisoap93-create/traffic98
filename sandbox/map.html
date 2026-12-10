@@ -127,6 +127,8 @@
         <label style="grid-column: 1 / -1" title="Every calibrated live camera in view laid on the map at once. Zoomed in, the cameras in view are always started and calibrated in the background so opening one is instant; this only decides whether they're all shown."><input type="checkbox" id="vProjAll" checked><label for="vProjAll">Project all cams in view</label></label>
         <span style="grid-column: 1 / -1; display: flex; gap: 6px; align-items: center" title="Zoomed in this close, the roads in view load and simulate by themselves and every live camera in view starts and lines itself up. Open a camera only to fix one that is off."><label for="autoKm">Auto-load when the view is under</label>
           <select id="autoKm"><option value="0">Off</option><option value="1">1 km</option><option value="2">2 km</option><option value="3">3 km</option><option value="5">5 km</option></select></span>
+        <span style="grid-column: 1 / -1" title="Lined-up cameras count the cars on the roads they see (a few seconds each, in turn). The sim keeps making its own cars, but how many enter where is steered until its roads under each camera are as busy as the real ones. Roads no camera sees follow the area's overall level. Colored lines on the map: green = matched, blue = sim needs more cars, red = fewer, gray = settling."><input type="checkbox" id="liveOn" checked><label for="liveOn">Live traffic from cameras (steers how busy the sim is)</label></span>
+        <span id="liveStat" style="grid-column: 1 / -1; color: #404040"></span>
         <span id="autoStat" style="grid-column: 1 / -1; color: #404040"></span>
         <span id="fleetStat" style="grid-column: 1 / -1; color: #404040"></span>
         <span style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center">
@@ -855,7 +857,7 @@ function frame(now) {
       // time budget: a big busy map can't always keep up with the speed setting. Then run as fast as it can and
       // say so (status bar), instead of freezing the page trying to catch up
       const t0 = performance.now(); let i = 0;
-      for (; i < n && performance.now() - t0 < 30; i++) { spawnTick(S, S.vph, S.maxCars, INSIDE); stepNet(S); if (window.twinStep) twinStep(); if (i % 5 === 0) sampleRoads(); }
+      for (; i < n && performance.now() - t0 < 30; i++) { spawnTick(S, S.vph, S.maxCars, INSIDE); stepNet(S); if (window.twinStep) twinStep(); if (window.liveStep) liveStep(); if (i % 5 === 0) sampleRoads(); }
       if (i < n) S.carry = 0;   // fell behind: drop the backlog
       S.rate = 0.9 * (S.rate ?? simSpeed) + 0.1 * (dtw > 0 ? (i * S.p.dt) / dtw : simSpeed);
     }
@@ -1261,5 +1263,6 @@ new MutationObserver((ms) => { for (const x of ms) if (!x.target.hidden) request
 </script>
 <script src="twinui.js"></script>
 <script src="camfleet.js"></script>
+<script src="livedemand.js"></script>
 </body>
 </html>
