@@ -20,12 +20,15 @@
 // Uses the page's globals: map, A, S, L (live data), $, esc, toXYp, osmLonLat, FC, simSpeed.
 
 // fixed markup constants below (no data in them), so insertAdjacentHTML is safe here
-document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
+// menu bar goes ABOVE the livestream (afterbegin), everything else below it (beforeend)
+document.querySelector('#cam .window-body').insertAdjacentHTML('afterbegin', `
   <div class="menu" id="twMenubar">
     <span data-m="twfile"><u>F</u>ile</span>
     <span data-m="twedit"><u>E</u>dit</span>
     <span data-m="twview"><u>V</u>iew</span>
   </div>
+`);
+document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
   <!-- hidden command row: the menu items click these buttons, so all the existing enable/disable and
        label logic (twAuto "Cancel", twGo "Stop twin", disabled until calibrated...) stays exactly where it is -->
   <div class="btns" id="twCmds" hidden>
