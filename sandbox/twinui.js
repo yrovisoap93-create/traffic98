@@ -478,14 +478,22 @@ function moveMarks() {
   const add = (kind, i, ll, cls, title) => {
     const el = document.createElement('div');
     el.className = 'twm ' + cls; el.title = title;
-    if (kind === 'pin') el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); movePinRemove(i); });
+    let lp = null, gone = false;
+    const rm = () => { if (!gone) { gone = true; movePinRemove(i); } };   // once: Android fires contextmenu on long-press too
+    const noLp = () => { clearTimeout(lp); lp = null; };
+    if (kind === 'pin') {
+      el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); rm(); });
+      el.addEventListener('touchstart', () => { noLp(); lp = setTimeout(rm, 650); }, { passive: true });   // iOS has no contextmenu
+      el.addEventListener('touchend', noLp); el.addEventListener('touchcancel', noLp);
+    }
     const mk = new maplibregl.Marker({ element: el, draggable: true, anchor: 'center' }).setLngLat(ll).addTo(map);
+    mk.on('dragstart', noLp);
     mk.on('drag', () => moveDragMove(kind, i, mk));
     mk.on('dragend', () => moveDragEnd(kind));
     tw.marks.push({ kind, i, el, mk });
   };
   add('cam', -1, osmLonLat(A.proj, tw.camP.x, tw.camP.y), 'cam', 'Camera spot - drag to move the camera (its aim stays)');
-  tw.pins.forEach((q, i) => add('pin', i, osmLonLat(A.proj, q.gnd[0], q.gnd[1]), 'pin', 'Warp point - drag onto where that spot really is; right-click to remove'));
+  tw.pins.forEach((q, i) => add('pin', i, osmLonLat(A.proj, q.gnd[0], q.gnd[1]), 'pin', 'Warp point - drag onto where that spot really is; right-click (or long-press) to remove'));
   moveRay();
 }
 function moveClear() {
@@ -592,9 +600,9 @@ async function snapAim() {
     if (!fr0) throw new Error('no video picture (is the stream playing?)');
     msg('Snap: loading the aerial photo...');
     const aer = await aerialFor(p);
-    msg('Snap: matching the video to the aerial (10-40 s)...');
+    msg(window.T98_STATIC ? 'Snap: matching on this device (can take a minute or two on a phone)...' : 'Snap: matching the video to the aerial (10-40 s)...');
     const k = fr0.W / V.W, p0 = { x: p.x, y: p.y, h: p.h, yaw: p.yaw, pitch: p.pitch, roll: p.roll || 0, f: p.f * k };
-    const r = await fetch('/snap', { method: 'POST', body: JSON.stringify({ W: fr0.W, H: fr0.H, top: fr0.top, frames, aerial: aer.jpg, aff: aer.aff, p: p0 }) }).then((x) => x.json());
+    const r = await fetch('snap', { method: 'POST', body: JSON.stringify({ W: fr0.W, H: fr0.H, top: fr0.top, frames, aerial: aer.jpg, aff: aer.aff, p: p0 }) }).then((x) => x.json());
     if (r.error) throw new Error(r.error);
     if (!r.ok) { msg(`Snap couldn't lock on (${r.inliers} matching points, needs 20). Get the sliders closer - especially Direction and Zoom - and try again.`); return; }
     snapPrev = { ...p };
@@ -808,14 +816,15 @@ function updateTrimLayer() {   // the kept shape (or the live drag box) + its ha
 function trimHit(px) {   // what is under screen point px: {k:'corner', i} | {k:'rot'} | {k:'body'} | null
   const P = trimLL(tw.trim); if (!P) return null;
   const d = (ll) => { const q = map.project(ll); return Math.hypot(q.x - px[0], q.y - px[1]); };
-  if (d(trimRotHandle(P)) < 12) return { k: 'rot' };
-  let best = -1, bd = 12;
+  const tol = matchMedia('(pointer: coarse)').matches ? 24 : 12;   // fingers need a bigger hit area
+  if (d(trimRotHandle(P)) < tol) return { k: 'rot' };
+  let best = -1, bd = tol;
   P.forEach((c, i) => { const v = d(c); if (v < bd) { bd = v; best = i; } });
   if (best >= 0) return { k: 'corner', i: best };
   const S = P.map((c) => { const q = map.project(c); return [q.x, q.y]; });
   return inPoly(S, px[0], px[1]) ? { k: 'body' } : null;
 }
-map.on('mousedown', (e) => {
+function trimDown(e, MV, UP) {   // mouse or one finger: same drag
   if (!tw.trimMode) return;
   const px = [e.point.x, e.point.y], hit = trimHit(px), P0 = trimLL(tw.trim), ll0 = [e.lngLat.lng, e.lngLat.lat];
   tw.tdrag = hit ? { kind: hit.k, i: hit.i, P0, ll0 } : { kind: 'new', a: px, b: null };
@@ -834,7 +843,7 @@ map.on('mousedown', (e) => {
     buildProj(tw); updateTrimLayer();   // live: the cut follows the drag
   };
   const up = () => {
-    map.off('mousemove', mv); map.off('mouseup', up);
+    map.off(MV, mv); map.off(UP, up); map.off('touchcancel', up);
     const D = tw.tdrag; tw.tdrag = null;
     if (!D) return;
     if (D.kind === 'new') {
@@ -844,8 +853,10 @@ map.on('mousedown', (e) => {
     }
     trimSet();
   };
-  map.on('mousemove', mv); map.on('mouseup', up);
-});
+  map.on(MV, mv); map.on(UP, up); if (UP === 'touchend') map.on('touchcancel', up);
+}
+map.on('mousedown', (e) => trimDown(e, 'mousemove', 'mouseup'));
+map.on('touchstart', (e) => { if (e.points.length === 1) trimDown(e, 'touchmove', 'touchend'); });
 map.on('mousemove', (e) => {   // cursor hint while trimming
   if (!tw.trimMode || tw.tdrag) return;
   const h = trimHit([e.point.x, e.point.y]);

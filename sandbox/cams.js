@@ -5,10 +5,13 @@
 // Video/images are never stored: the page shows them live, straight from the agency.
 // Compact record: { id, n: name, la, lo, src, v: HLS/MP4 url | null, im: still image url | null }
 // '511' sites only list positions; name + image come from /camdetail when a camera is clicked.
-const fs = require('fs'), path = require('path');
+// Also loads in a browser (static.js, no-PC mode): there it only defines SOURCES and sends no custom headers,
+// because those would force a CORS preflight that most of these feeds refuse.
+const NODE = typeof window === 'undefined';
+const fs = NODE ? require('fs') : null, path = NODE ? require('path') : null;
 const UA = { 'User-Agent': 'traffic98/0.1 (personal hobby traffic simulator)', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
 const get = async (u, as = 'json') => {
-  const r = await fetch(u, { headers: as === 'json' ? UA : { ...UA, Accept: '*/*' }, signal: AbortSignal.timeout(45e3) });
+  const r = await fetch(u, { headers: !NODE ? {} : as === 'json' ? UA : { ...UA, Accept: '*/*' }, signal: AbortSignal.timeout(45e3) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return as === 'json' ? r.json() : r.text();
 };
@@ -87,7 +90,7 @@ const SOURCES = {
     id: `sg:${c.camera_id}`, n: `Camera ${c.camera_id}`, la: c.location.latitude, lo: c.location.longitude, src: 'LTA Singapore', v: null, im: c.image })),
 };
 
-const FILE = path.join(__dirname, 'data', 'camcache.json'), TTL = 6 * 3600e3;
+const FILE = NODE && path.join(__dirname, 'data', 'camcache.json'), TTL = 6 * 3600e3;
 let mem = null, pending = null;
 async function allCams() {
   if (!mem && fs.existsSync(FILE)) mem = JSON.parse(fs.readFileSync(FILE, 'utf8'));
@@ -117,4 +120,5 @@ async function camDetail(id) {
   return { n: name || SITES511[host] + ' camera', im: img ? `https://${host}${img}` : null, v: null, src: SITES511[host] };
 }
 
-module.exports = { allCams, camDetail, SOURCES };
+if (NODE) module.exports = { allCams, camDetail, SOURCES, SITES511 };
+else window.T98Cams = { SOURCES, SITES511 };

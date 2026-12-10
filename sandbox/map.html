@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Traffic98 - Map</title>
 <link rel="stylesheet" href="https://unpkg.com/98.css@0.1.21/dist/98.css">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
@@ -9,7 +10,7 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; font-size: 11px; }
   #map { position: absolute; inset: 0; background: #008080; }
-  .window.float { position: absolute; z-index: 5; }
+  .window.float { position: fixed; z-index: 5; }   /* fixed: a window pushed past the edge can't widen a phone's page */
   .title-bar { cursor: move; user-select: none; }
   .menu { display: flex; gap: 2px; padding: 2px 2px 3px; }
   .menu > span { padding: 2px 6px; position: relative; cursor: default; }
@@ -60,6 +61,23 @@
   .btns { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
   .note { color: #444; margin: 3px 0; }
   #editsRow { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+  /* touch / phone: same windows, bigger targets; windows never wider or taller than the screen (bodies scroll) */
+  .title-bar { touch-action: none; }
+  @media (pointer: coarse) {
+    .title-bar { padding: 5px 3px; }
+    .title-bar-controls button { min-width: 22px; min-height: 20px; }
+    .window button, .window select, .window input[type=text] { min-height: 32px; }
+    .window input[type=range] { height: 30px; }
+    .window input[type=checkbox] + label, .window input[type=radio] + label { line-height: 24px; }
+    #compass { bottom: 175px; }   /* the zoom buttons grow on touch screens */
+    .menu > span { padding: 7px 10px; }
+    .drop div[data-act] { padding: 10px 10px 10px 4px; }
+  }
+  @media (max-width: 760px) {
+    .window.float { max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); display: flex; flex-direction: column; }
+    .window.float > .window-body { overflow: auto; min-height: 0; }
+    #ctl { max-height: 58dvh; }
+  }
 </style>
 </head>
 <body>
@@ -206,6 +224,8 @@
 </div>
 
 <script src="https://unpkg.com/hls.js@1.5.13/dist/hls.min.js"></script>
+<script src="cams.js"></script>
+<script src="static.js"></script>
 <script src="net.js"></script>
 <script src="osm.js"></script>
 <script src="twin.js"></script>
@@ -909,7 +929,10 @@ async function loadBox(bbox, name) {
 }
 // roads (+ buildings) for a box. Through serve.js: it races the Overpass mirrors and keeps a disk copy, so
 // loading the same place again is instant. Opened without serve.js: straight to Overpass (POST, mirrors raced).
-async function overpass(bbox, bld) {
+async function overpass(bbox, bld) {   // public Overpass servers are flaky: one retry before giving up
+  try { return await overpass1(bbox, bld); } catch (e) { await new Promise((r) => setTimeout(r, 2500)); return overpass1(bbox, bld); }
+}
+async function overpass1(bbox, bld) {
   try {
     const r = await fetch(`osm?bbox=${bbox.join(',')}&bld=${bld ? 1 : 0}`);
     if (r.ok) { const j = await r.json(); j.cached = r.headers.get('X-Cache') === 'hit'; return j; }
@@ -917,7 +940,7 @@ async function overpass(bbox, bld) {
   } catch (e) { if (location.protocol !== 'file:' && !/Failed to fetch/.test(e.message)) throw e; }
   let q = osmQuery(bbox);
   if (bld) q = q.replace('out body;', 'out body;way["building"](' + bbox.join(',') + ');out geom;');
-  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
   return Promise.any(hosts.map(async (h) => {
     const r = await fetch(h, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
     const j = r.ok ? await r.json().catch(() => null) : null;
@@ -1091,7 +1114,7 @@ function wireMenu(sp) {   // any .menu bar on the page can use this (twinui.js w
   sp.onmouseenter = () => { if (openMenu && openMenu !== sp) showMenu(sp); };   // Windows: once a menu is open, hovering switches
 }
 for (const sp of $('menubar').children) wireMenu(sp);
-addEventListener('mousedown', (e) => { if (!e.target.closest('.menu')) closeMenu(); if (!e.target.closest('#search')) $('qRes').hidden = true; });
+addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu')) closeMenu(); if (!e.target.closest('#search')) $('qRes').hidden = true; });
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeMenu(); $('about').hidden = true; return; }
   if (e.altKey && !e.ctrlKey) {   // Win9x: Alt+letter opens the menu of the window that has focus, else the main bar
@@ -1120,15 +1143,30 @@ for (const w of document.querySelectorAll('.window.float')) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem('twin:win:' + w.id) || 'null'); } catch (e) { return null; } })();
   if (saved) { w.style.left = saved[0]; w.style.top = saved[1]; w.style.right = 'auto'; }
   const bar = w.querySelector('.title-bar');
-  bar.addEventListener('mousedown', (ev) => {
-    if (ev.target.tagName === 'BUTTON') return;
+  // pointer events: one path for mouse, finger and pen; capture keeps the drag even if the finger outruns the bar
+  bar.addEventListener('pointerdown', (ev) => {
+    if (ev.target.closest('button') || ev.button > 0) return;
     const r = w.getBoundingClientRect(), ox = ev.clientX - r.left, oy = ev.clientY - r.top;
     w.style.right = 'auto';
-    const mv = (e) => { w.style.left = e.clientX - ox + 'px'; w.style.top = e.clientY - oy + 'px'; };
-    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); saveWinPos(w); };
-    addEventListener('mousemove', mv); addEventListener('mouseup', up);
+    bar.setPointerCapture(ev.pointerId);
+    const mv = (e) => { w.style.left = e.clientX - ox + 'px'; w.style.top = e.clientY - oy + 'px'; clampWin(w); };
+    const up = () => { bar.removeEventListener('pointermove', mv); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); clampWin(w); saveWinPos(w); };
+    bar.addEventListener('pointermove', mv); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
   });
 }
+// keep every window reachable: a title bar dragged (or saved on a bigger screen) off the edge comes back on screen,
+// on load, on rotate/resize, and whenever a window opens
+function clampWin(w) {
+  if (w.hidden) return;
+  const r = w.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  const L = Math.min(Math.max(0, r.left), Math.max(0, W - Math.min(r.width, W))), T = Math.min(Math.max(0, r.top), Math.max(0, H - 40));
+  if (Math.abs(L - r.left) > 0.5 || Math.abs(T - r.top) > 0.5) { w.style.left = L + 'px'; w.style.top = T + 'px'; w.style.right = 'auto'; }
+}
+const clampAll = () => document.querySelectorAll('.window.float').forEach(clampWin);
+if (innerWidth < 760 && matchMedia('(pointer: coarse)').matches) $('diag').hidden = true;   // phone: map first (View menu brings Diagnose back)
+clampAll(); addEventListener('resize', clampAll);
+new MutationObserver((ms) => { for (const x of ms) if (!x.target.hidden) requestAnimationFrame(() => clampWin(x.target)); })
+  .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
 </script>
 <script src="twinui.js"></script>
 <script src="camfleet.js"></script>
