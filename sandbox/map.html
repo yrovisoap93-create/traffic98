@@ -78,6 +78,13 @@
     .window.float > .window-body { overflow: auto; min-height: 0; }
     #ctl { max-height: 58dvh; }
   }
+  #cam.novid #camV, #cam.novid #camI { display: none !important; }
+  /* phone: the camera window is a sheet docked at the bottom with a small picture, so the map above it
+     (where the video is laid onto the roads) stays visible for tuning */
+  @media (max-width: 760px) and (pointer: coarse) {
+    #cam.window.float { max-height: 46dvh; }
+    #cam #camV, #cam #camI { width: auto !important; max-width: 100%; height: 20dvh; margin: 0 auto; }
+  }
 </style>
 </head>
 <body>
@@ -194,7 +201,7 @@
 <div class="window float" id="cam" hidden style="left: 700px; top: 330px; width: 372px">
   <div class="title-bar">
     <div class="title-bar-text" id="camT">Camera</div>
-    <div class="title-bar-controls"><button aria-label="Close" id="cX"></button></div>
+    <div class="title-bar-controls"><button aria-label="Minimize" id="camMin" title="Hide / show the video (keeps the controls)"></button><button aria-label="Close" id="cX"></button></div>
   </div>
   <div class="window-body" style="margin: 2px 3px 3px">
     <video id="camV" muted autoplay playsinline loop style="width: 100%; background: #000; display: block; aspect-ratio: 4/3"></video>
@@ -424,7 +431,12 @@ function loadArea(d) {
 
 // ---------- live data (Maryland CHART / MDOT WZDx via serve.js; view only, nothing stored) ----------
 let L = null, hls = null;
+const PHONE = () => innerWidth <= 760 && matchMedia('(pointer: coarse)').matches;
 function fitOnScreen(el) { // pull a just-opened window back inside the viewport
+  if (el.id === 'cam' && PHONE()) {   // phone: dock as a bottom sheet (still draggable)
+    Object.assign(el.style, { left: '4px', right: 'auto', width: innerWidth - 8 + 'px', top: 'auto', bottom: '4px' });
+    return;
+  }
   const r = el.getBoundingClientRect();
   if (r.bottom > innerHeight - 24) el.style.top = Math.max(0, innerHeight - r.height - 24) + 'px';
   if (r.right > innerWidth - 4) el.style.left = Math.max(0, innerWidth - r.width - 4) + 'px';
@@ -1147,7 +1159,7 @@ for (const w of document.querySelectorAll('.window.float')) {
   bar.addEventListener('pointerdown', (ev) => {
     if (ev.target.closest('button') || ev.button > 0) return;
     const r = w.getBoundingClientRect(), ox = ev.clientX - r.left, oy = ev.clientY - r.top;
-    w.style.right = 'auto';
+    w.style.right = 'auto'; w.style.top = r.top + 'px'; w.style.bottom = 'auto';
     bar.setPointerCapture(ev.pointerId);
     const mv = (e) => { w.style.left = e.clientX - ox + 'px'; w.style.top = e.clientY - oy + 'px'; clampWin(w); };
     const up = () => { bar.removeEventListener('pointermove', mv); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); clampWin(w); saveWinPos(w); };
@@ -1165,6 +1177,13 @@ function clampWin(w) {
 const clampAll = () => document.querySelectorAll('.window.float').forEach(clampWin);
 if (innerWidth < 760 && matchMedia('(pointer: coarse)').matches) $('diag').hidden = true;   // phone: map first (View menu brings Diagnose back)
 clampAll(); addEventListener('resize', clampAll);
+$('camMin').onclick = () => $('cam').classList.toggle('novid');
+// keep the map's centre (fly-tos, the camera's own spot) in the part of the screen the camera sheet doesn't cover
+new ResizeObserver(() => {
+  const w = $('cam'), r = w.getBoundingClientRect();
+  const pad = PHONE() && !w.hidden && r.bottom > innerHeight - 30 ? Math.round(r.height) : 0;
+  if (map.getPadding().bottom !== pad) map.setPadding({ top: 0, left: 0, right: 0, bottom: pad });
+}).observe($('cam'));
 new MutationObserver((ms) => { for (const x of ms) if (!x.target.hidden) requestAnimationFrame(() => clampWin(x.target)); })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
 </script>

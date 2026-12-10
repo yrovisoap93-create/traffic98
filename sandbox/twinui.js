@@ -1194,7 +1194,7 @@ function helpOpen(on) {
     // zoom in on the camera, off to the side of its window, so the pole and the road it watches are clickable
     const r = $('cam').getBoundingClientRect(), mc = map.getCanvas().getBoundingClientRect(), left = r.left + r.width / 2 > mc.left + mc.width / 2;
     const pos = tw.help.pos;   // (after the window's own fly-to the camera, which this replaces)
-    setTimeout(() => map.easeTo({ center: pos, zoom: Math.max(map.getZoom(), 18), offset: [(left ? -1 : 1) * mc.width / 4, 0], duration: 800 }), 0);
+    setTimeout(() => map.easeTo({ center: pos, zoom: Math.max(map.getZoom(), 18), offset: [PHONE() ? 0 : (left ? -1 : 1) * mc.width / 4, 0], duration: 800 }), 0);
   } else { if (tw.help) tw.run++; tw.help = null; map.getCanvas().style.cursor = ''; }
   $('twHelpBox').hidden = !tw.help; helpDraw(); helpMsg();
 }
