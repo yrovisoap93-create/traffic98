@@ -112,17 +112,33 @@ function vidRect() {   // where the picture is drawn inside the <video> box (obj
   const k = Math.min(bw / W, bh / H);
   return { W, H, k, ox: (bw - W * k) / 2, oy: (bh - H * k) / 2 };
 }
-// Trim = a keep-rectangle the user draws ON THE MAP, over the video as it is projected on the ground.
-// Stored as two lon/lat corners ({ll: [[lon0,lat0],[lon1,lat1]]}) so it survives pan, zoom and area re-anchoring.
-// It cuts the PROJECTION only: the warp's ground box is intersected with it, so anything outside is simply not
-// drawn on the map, and detections whose ground point falls outside never become cars. The video window keeps
-// the full frame. null = no cut.
-function trimRect(s = tw) {   // the keep-rectangle in local ground meters, or null
-  const t = s.trim;
-  if (!t || !t.ll) return null;
+// Trim = a keep-shape the user draws ON THE MAP, over the video as it is projected on the ground.
+// Stored as four lon/lat corners ({poly: [[lon,lat] x4]}) so it survives pan, zoom and area re-anchoring; it can be
+// rotated and each corner moved on its own, so the cut can follow a road at any angle (older saves: {ll: two
+// corners of a north-up box}, read as that box). It cuts the PROJECTION only: the warp's ground box is cut to the
+// shape's bounds and the shader drops every pixel outside the shape itself; detections whose ground point falls
+// outside never become cars. The video window keeps the full frame. null = no cut.
+function trimLL(t) {   // the trim as four [lon, lat] corners, or null
+  if (!t) return null;
+  if (t.poly && t.poly.length >= 3) return t.poly;
+  if (t.ll) { const [[a, b], [c, d]] = t.ll; return [[a, b], [c, b], [c, d], [a, d]]; }
+  return null;
+}
+function inPoly(P, x, y) {   // even-odd point-in-polygon (P = [[x, y], ...])
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i], [xj, yj] = P[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function trimRect(s = tw) {   // the keep-shape in local ground meters: its bounds + corners P, or null
+  const ll = trimLL(s.trim);
+  if (!ll) return null;
   if (!A || !A.proj) return null;   // no anchored area yet: nothing to cut the projection against
-  const a = toXYp(t.ll[0][0], t.ll[0][1]), b = toXYp(t.ll[1][0], t.ll[1][1]);
-  return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
+  const P = ll.map(([lo, la]) => { const g = toXYp(lo, la); return [g.x, g.y]; });
+  const xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), P };
 }
 $('camV').addEventListener('click', (e) => {
   if (!tw.calib) return;
@@ -305,7 +321,7 @@ function saveViews(s = tw) {
 }
 function loadCamModel(saved, s = tw) {
   s.swings = saved.swings || null;   // PTZ: the user's marked view centers [[lon, lat], ...]
-  s.trim = saved.trim && saved.trim.ll ? saved.trim : null;   // the map-space keep-rectangle survives the reload like every other view edit
+  s.trim = trimLL(saved.trim) ? { poly: trimLL(saved.trim) } : null;   // old two-corner saves come back as the same box   // the map-space keep-rectangle survives the reload like every other view edit
   s.views = saved.views && saved.views.length ? saved.views : [{ cam: saved.cam, auto: saved.auto, pins: saved.pins, W: saved.W, H: saved.H, manual: saved.manual }];
   s.vi = Math.min(s.views.length - 1, saved.vi == null ? 0 : saved.vi);
   useView(s.vi, false, s);
@@ -558,9 +574,18 @@ $('twLinesOp').addEventListener('change', () => linesOpApply(true));
 const VS = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
 const FSH = `precision highp float;
 uniform sampler2D tex; uniform mat3 Hi; uniform vec4 box; uniform vec2 cs; uniform vec3 img; uniform float op; uniform float gain;
+uniform vec2 tp[4]; uniform float tn;   // trim shape corners in ground meters; tn = 0: no trim
 void main(){
   vec2 f = gl_FragCoord.xy / cs;
   vec3 g = vec3(box.x + f.x * (box.z - box.x), box.y + f.y * (box.w - box.y), 1.0);
+  if (tn > 0.5) {   // even-odd test against the (rotated / free-corner) trim shape
+    bool inside = false;
+    for (int i = 0; i < 4; i++) {
+      vec2 a = tp[i], b = tp[i == 0 ? 3 : i - 1];
+      if ((a.y > g.y) != (b.y > g.y) && g.x < (b.x - a.x) * (g.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    if (!inside) discard;
+  }
   vec3 q = Hi * g;
   if (q.z <= 0.0) discard;
   vec2 uv = q.xy / q.z;
@@ -580,7 +605,7 @@ function warpGL() {
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const u = (n) => gl.getUniformLocation(pr, n);
-  return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op'), gain: u('gain') });
+  return (WARP = { gl, cv, Hi: u('Hi'), box: u('box'), cs: u('cs'), img: u('img'), op: u('op'), gain: u('gain'), tp: u('tp'), tn: u('tn') });
 }
 function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet's are only shown when s.show
   const id = s === tw ? 'twProj' : s.layer;
@@ -607,7 +632,8 @@ function buildProj(s = tw) {   // (re)make camera s's ground picture; the fleet'
   const cv = document.createElement('canvas'), sz = s === tw ? 1024 : 768, ar = (box[2] - box[0]) / (box[3] - box[1]);
   cv.width = ar >= 1 ? sz : Math.round(sz * ar); cv.height = ar >= 1 ? Math.round(sz / ar) : sz;
   const Hi = V.Hi;   // row-major 3x3 -> GLSL column-major
-  s.proj = { cv, ctx: cv.getContext('2d'), box, Hi: [Hi[0], Hi[3], Hi[6], Hi[1], Hi[4], Hi[7], Hi[2], Hi[5], Hi[8]], img: [V.W, V.H, V.cut], t: -1 };
+  s.proj = { cv, ctx: cv.getContext('2d'), box, Hi: [Hi[0], Hi[3], Hi[6], Hi[1], Hi[4], Hi[7], Hi[2], Hi[5], Hi[8]], img: [V.W, V.H, V.cut], t: -1,
+    tp: tr ? [].concat(...tr.P.slice(0, 4)) : [0, 0, 0, 0, 0, 0, 0, 0], tn: tr ? 1 : 0 };
   const ll = (x, y) => osmLonLat(A.proj, x, y);
   try {
     map.addSource(id, { type: 'canvas', canvas: cv, animate: true,
@@ -630,6 +656,7 @@ function drawProj(s, v) {   // warp the current video frame onto s's ground pict
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v);
     gl.uniformMatrix3fv(G.Hi, false, P.Hi); gl.uniform4fv(G.box, P.box); gl.uniform2fv(G.cs, [cv.width, cv.height]);  gl.uniform3fv(G.img, P.img);
     gl.uniform1f(G.op, $('twOp').value / 100);
+    gl.uniform2fv(G.tp, P.tp); gl.uniform1f(G.tn, P.tn);
     // auto-exposure: night feeds are near-black on the map, so lift them toward a mid mean.
     // Measured on a 64x48 downscale (cheap), smoothed per camera so PTZ swings don't flicker.
     gl.uniform1f(G.gain, frameGain(s, v));
@@ -657,48 +684,113 @@ $('twTrim').onclick = () => {
   tw.trimMode = !tw.trimMode;
   $('twTrimBox').hidden = !tw.trimMode;
   if (!tw.trimMode) tw.tdrag = null;
-  map.dragPan[tw.trimMode ? 'disable' : 'enable']();   // while trimming, dragging draws the box instead of panning
-  $('twTrimMsg').textContent = tw.trimMode
-    ? 'Drag a rectangle on the map, over the projected video: what is inside is kept on the map, what is outside is cut from the projection. The video window keeps the full frame.'
-    : ($('twTrimMsg').dataset.msg || 'Drag a rectangle on the map over the projection.');
+  map.dragPan[tw.trimMode ? 'disable' : 'enable']();   // while trimming, dragging edits the shape instead of panning
+  trimHelp();
   updateTrimLayer();
 };
-$('twTrimDone').onclick = () => { tw.trimMode = false; tw.tdrag = null; $('twTrimBox').hidden = true; map.dragPan.enable(); updateTrimLayer(); };
+function trimHelp(m) {
+  $('twTrimMsg').textContent = m || (tw.trim
+    ? 'Drag a corner to move it, the round handle to rotate, inside the shape to slide it. [ and ] rotate 1 degree (Shift: 5). Drag outside it to start over.'
+    : 'Drag a rectangle on the map over the projected video. Then rotate it with the round handle and drag any corner to fit the road exactly. What is outside is cut from the projection; the video window keeps the full frame.');
+}
+$('twTrimDone').onclick = () => { tw.trimMode = false; tw.tdrag = null; $('twTrimBox').hidden = true; map.dragPan.enable(); map.getCanvas().style.cursor = ''; updateTrimLayer(); };
 $('twTrimReset').onclick = () => {
   tw.trim = null; buildProj(tw); saveViews(tw); updateTrimLayer();
-  $('twTrimMsg').textContent = 'Trim reset - the whole projection is back.';
+  trimHelp('Trim reset - the whole projection is back. Drag a new rectangle to trim again.');
 };
-function updateTrimLayer() {   // the committed keep-rectangle (or the live drag box) drawn on the map
-  if (!map.getSource('twTrim')) return;
-  const poly = (ll) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon',
-    coordinates: [[[ll[0][0], ll[0][1]], [ll[1][0], ll[0][1]], [ll[1][0], ll[1][1]], [ll[0][0], ll[1][1]], [ll[0][0], ll[0][1]]]] } });
-  const fc = [];
-  if (tw.tdrag && tw.tdrag[1]) {
-    const a = map.unproject(tw.tdrag[0]), b = map.unproject(tw.tdrag[1]);
-    fc.push(poly([[Math.min(a.lng, b.lng), Math.min(a.lat, b.lat)], [Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)]]));
-  } else if (tw.trim && tw.trim.ll) fc.push(poly(tw.trim.ll));
-  map.getSource('twTrim').setData({ type: 'FeatureCollection', features: fc });
+// local east/north meters around a lon/lat origin (shape edits are done in meters so rotating keeps right angles)
+const trimM = (o, q) => [(q[0] - o[0]) * 111320 * Math.cos((o[1] * Math.PI) / 180), (q[1] - o[1]) * 110540];
+const trimL = (o, m) => [o[0] + m[0] / (111320 * Math.cos((o[1] * Math.PI) / 180)), o[1] + m[1] / 110540];
+const trimCenter = (P) => [P.reduce((a, q) => a + q[0], 0) / P.length, P.reduce((a, q) => a + q[1], 0) / P.length];
+function trimRotHandle(P) {   // lon/lat of the rotate handle: past the middle of the edge P[2]-P[3], away from the center
+  const c = trimCenter(P), m = [(P[2][0] + P[3][0]) / 2, (P[2][1] + P[3][1]) / 2], d = trimM(c, m), L = Math.hypot(...d) || 1;
+  const px = 34 * (40075016 * Math.cos((c[1] * Math.PI) / 180)) / (512 * 2 ** map.getZoom());   // ~34 screen px out
+  return trimL(c, [d[0] * (1 + px / L), d[1] * (1 + px / L)]);
 }
-function trimCommit(a, b) {   // screen rectangle -> lon/lat keep-rectangle, then re-cut the projection
-  if (Math.abs(a[0] - b[0]) < 10 || Math.abs(a[1] - b[1]) < 10) { $('twTrimMsg').textContent = 'Too small - drag a bigger rectangle.'; return; }
-  const pa = map.unproject(a), pb = map.unproject(b);
-  tw.trim = { ll: [[Math.min(pa.lng, pb.lng), Math.min(pa.lat, pb.lat)], [Math.max(pa.lng, pb.lng), Math.max(pa.lat, pb.lat)]] };
+function trimRotate(deg) {   // rotate the shape about its center
+  const P = trimLL(tw.trim); if (!P) return;
+  const c = trimCenter(P), r = (deg * Math.PI) / 180, cs = Math.cos(r), sn = Math.sin(r);
+  tw.trim = { poly: P.map((q) => { const [x, y] = trimM(c, q); return trimL(c, [x * cs - y * sn, x * sn + y * cs]); }) };
+}
+function trimSet() {   // after an edit: re-cut the projection, save, report
   buildProj(tw); saveViews(tw); updateTrimLayer();
   const tr = trimRect();
-  $('twTrimMsg').textContent = tr
-    ? `Kept ${Math.round(tr.x1 - tr.x0)} x ${Math.round(tr.y1 - tr.y0)} m of ground. The video window keeps the full frame.`
-    : 'Kept rectangle saved. It cuts the projection once an area is anchored here.';
+  if (!tr) return trimHelp('Kept shape saved. It cuts the projection once an area is anchored here.');
+  let a = 0; for (let i = 0, j = 3; i < 4; j = i++) a += tr.P[j][0] * tr.P[i][1] - tr.P[i][0] * tr.P[j][1];
+  const P = trimLL(tw.trim), e = trimM(P[0], P[1]), ang = ((Math.atan2(e[1], e[0]) * 180) / Math.PI + 360) % 180;
+  trimHelp(`Kept ${Math.round(Math.abs(a) / 2)} m² of ground, turned ${ang.toFixed(0)}°. Corners, rotate handle and body stay draggable.` +
+    (tw.proj ? '' : ' (Nothing of the projection is inside it right now.)'));
+}
+function updateTrimLayer() {   // the kept shape (or the live drag box) + its handles while editing
+  if (!map.getSource('twTrim')) return;
+  const ring = (P) => ({ type: 'Feature', properties: { k: 'shape' }, geometry: { type: 'Polygon', coordinates: [[...P, P[0]]] } });
+  const pt = (c, k) => ({ type: 'Feature', properties: { k }, geometry: { type: 'Point', coordinates: c } });
+  const fc = [];
+  if (tw.tdrag && tw.tdrag.kind === 'new' && tw.tdrag.b) {
+    const [a, b] = [tw.tdrag.a, tw.tdrag.b], q = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]].map((x) => map.unproject(x)).map((l) => [l.lng, l.lat]);
+    fc.push(ring(q));
+  } else {
+    const P = trimLL(tw.trim);
+    if (P) {
+      fc.push(ring(P));
+      if (tw.trimMode) {
+        P.forEach((c) => fc.push(pt(c, 'corner')));
+        const h = trimRotHandle(P), m = [(P[2][0] + P[3][0]) / 2, (P[2][1] + P[3][1]) / 2];
+        fc.push({ type: 'Feature', properties: { k: 'stalk' }, geometry: { type: 'LineString', coordinates: [m, h] } }, pt(h, 'rot'));
+      }
+    }
+  }
+  map.getSource('twTrim').setData({ type: 'FeatureCollection', features: fc });
+}
+function trimHit(px) {   // what is under screen point px: {k:'corner', i} | {k:'rot'} | {k:'body'} | null
+  const P = trimLL(tw.trim); if (!P) return null;
+  const d = (ll) => { const q = map.project(ll); return Math.hypot(q.x - px[0], q.y - px[1]); };
+  if (d(trimRotHandle(P)) < 12) return { k: 'rot' };
+  let best = -1, bd = 12;
+  P.forEach((c, i) => { const v = d(c); if (v < bd) { bd = v; best = i; } });
+  if (best >= 0) return { k: 'corner', i: best };
+  const S = P.map((c) => { const q = map.project(c); return [q.x, q.y]; });
+  return inPoly(S, px[0], px[1]) ? { k: 'body' } : null;
 }
 map.on('mousedown', (e) => {
   if (!tw.trimMode) return;
-  tw.tdrag = [[e.point.x, e.point.y], null];
-  const mv = (ev) => { tw.tdrag[1] = [ev.point.x, ev.point.y]; updateTrimLayer(); };
+  const px = [e.point.x, e.point.y], hit = trimHit(px), P0 = trimLL(tw.trim), ll0 = [e.lngLat.lng, e.lngLat.lat];
+  tw.tdrag = hit ? { kind: hit.k, i: hit.i, P0, ll0 } : { kind: 'new', a: px, b: null };
+  const mv = (ev) => {
+    const D = tw.tdrag; if (!D) return;
+    const ll = [ev.lngLat.lng, ev.lngLat.lat];
+    if (D.kind === 'new') { D.b = [ev.point.x, ev.point.y]; updateTrimLayer(); return; }
+    if (D.kind === 'corner') { const P = D.P0.slice(); P[D.i] = ll; tw.trim = { poly: P }; }
+    else if (D.kind === 'body') { const m = trimM(D.ll0, ll); tw.trim = { poly: D.P0.map((q) => trimL(D.ll0, [trimM(D.ll0, q)[0] + m[0], trimM(D.ll0, q)[1] + m[1]])) }; }
+    else if (D.kind === 'rot') {
+      const c = trimCenter(D.P0), a0 = trimM(c, D.ll0), a1 = trimM(c, ll);
+      let deg = ((Math.atan2(a1[1], a1[0]) - Math.atan2(a0[1], a0[0])) * 180) / Math.PI;
+      if (ev.originalEvent && ev.originalEvent.shiftKey) deg = Math.round(deg / 15) * 15;   // Shift snaps to 15 degrees
+      tw.trim = { poly: D.P0 }; trimRotate(deg);
+    }
+    buildProj(tw); updateTrimLayer();   // live: the cut follows the drag
+  };
   const up = () => {
     map.off('mousemove', mv); map.off('mouseup', up);
-    if (tw.tdrag && tw.tdrag[1]) trimCommit(tw.tdrag[0], tw.tdrag[1]);
-    tw.tdrag = null; updateTrimLayer();
+    const D = tw.tdrag; tw.tdrag = null;
+    if (!D) return;
+    if (D.kind === 'new') {
+      if (!D.b || Math.abs(D.a[0] - D.b[0]) < 10 || Math.abs(D.a[1] - D.b[1]) < 10) { updateTrimLayer(); if (D.b) trimHelp('Too small - drag a bigger rectangle.'); return; }
+      // the four SCREEN corners, so a rotated/tilted map gives a shape square to what you see
+      tw.trim = { poly: [[D.a[0], D.b[1]], [D.b[0], D.b[1]], [D.b[0], D.a[1]], [D.a[0], D.a[1]]].map((x) => map.unproject(x)).map((l) => [l.lng, l.lat]) };
+    }
+    trimSet();
   };
   map.on('mousemove', mv); map.on('mouseup', up);
+});
+map.on('mousemove', (e) => {   // cursor hint while trimming
+  if (!tw.trimMode || tw.tdrag) return;
+  const h = trimHit([e.point.x, e.point.y]);
+  map.getCanvas().style.cursor = !h ? 'crosshair' : h.k === 'body' ? 'move' : h.k === 'rot' ? 'grab' : 'pointer';
+});
+document.addEventListener('keydown', (e) => {   // [ / ] rotate the trim 1 degree (Shift: 5) while trimming
+  if (!tw.trimMode || !tw.trim || (e.key !== '[' && e.key !== ']') || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  trimRotate((e.key === ']' ? -1 : 1) * (e.shiftKey ? 5 : 1)); trimSet(); e.preventDefault();
 });
 
 // ---------- detector + twin ----------
@@ -736,7 +828,7 @@ async function detectLoop(W) {
         const g = applyH(tw.fit.H, u, w);
         if (g.w <= 0) continue;
         const tr = trimRect();   // a car whose ground point is outside the map-space trim is not part of the twin
-        if (tr && (g.x < tr.x0 || g.x > tr.x1 || g.y < tr.y0 || g.y > tr.y1)) continue;
+        if (tr && !inPoly(tr.P, g.x, g.y)) continue;
         dets.push({ x: g.x, y: g.y });
       }
       trackerUpdate(W.tracker, dets, t);
@@ -1220,7 +1312,10 @@ const twLayers = () => {
       'circle-stroke-color': '#000', 'circle-stroke-width': 2 } });
   map.addSource('twTrim', { type: 'geojson', data: FC([]) });   // the map-space keep-rectangle over the projection
   map.addLayer({ id: 'twTrimF', type: 'fill', source: 'twTrim', paint: { 'fill-color': '#00e5ff', 'fill-opacity': 0.06 } });
-  map.addLayer({ id: 'twTrimL', type: 'line', source: 'twTrim', paint: { 'line-color': '#00e5ff', 'line-width': 2, 'line-dasharray': [3, 2] } });
+  map.addLayer({ id: 'twTrimL', type: 'line', source: 'twTrim', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': '#00e5ff', 'line-width': 2, 'line-dasharray': [3, 2] } });
+  map.addLayer({ id: 'twTrimH', type: 'circle', source: 'twTrim', filter: ['==', ['geometry-type'], 'Point'],
+    paint: { 'circle-radius': ['match', ['get', 'k'], 'rot', 7, 6], 'circle-color': ['match', ['get', 'k'], 'rot', '#ffd400', '#ffffff'],
+      'circle-stroke-color': '#00a5b8', 'circle-stroke-width': 2 } });
   map.addSource('twMoveRay', { type: 'geojson', data: FC([]) });   // where the camera looks while "Move on map..." is on
   map.addLayer({ id: 'twMoveRay', type: 'line', source: 'twMoveRay',
     paint: { 'line-color': '#ff00ff', 'line-width': 2.5, 'line-dasharray': [3, 2], 'line-opacity': 0.9 } });
