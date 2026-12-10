@@ -1052,15 +1052,23 @@ function showMenu(span) {
   d.onclick = (e) => { e.stopPropagation(); const r = e.target.closest('[data-act]'); if (!r || r.classList.contains('dis')) return; closeMenu(); items[+r.dataset.act][1](); };
   span.appendChild(d);
 }
-for (const sp of $('menubar').children) {
+function wireMenu(sp) {   // any .menu bar on the page can use this (twinui.js wires its own camera-window bar)
   sp.onclick = (e) => { if (e.target.closest('.drop')) return; openMenu === sp ? closeMenu() : showMenu(sp); };
   sp.onmouseenter = () => { if (openMenu && openMenu !== sp) showMenu(sp); };   // Windows: once a menu is open, hovering switches
 }
-addEventListener('mousedown', (e) => { if (!e.target.closest('#menubar')) closeMenu(); if (!e.target.closest('#search')) $('qRes').hidden = true; });
+for (const sp of $('menubar').children) wireMenu(sp);
+addEventListener('mousedown', (e) => { if (!e.target.closest('.menu')) closeMenu(); if (!e.target.closest('#search')) $('qRes').hidden = true; });
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeMenu(); $('about').hidden = true; return; }
-  if (e.altKey && !e.ctrlKey) { const m = { f: 'file', e: 'edit', v: 'view', s: 'sim', h: 'help' }[e.key.toLowerCase()];
-    if (m) { e.preventDefault(); showMenu($('menubar').querySelector(`[data-m="${m}"]`)); return; } }
+  if (e.altKey && !e.ctrlKey) {   // Win9x: Alt+letter opens the menu of the window that has focus, else the main bar
+    const k = e.key.toLowerCase();
+    const w = document.activeElement && document.activeElement.closest('.window');
+    const bars = w && w.querySelector('.menu') ? [w.querySelector('.menu'), $('menubar')] : [$('menubar')];
+    for (const bar of bars) {
+      const sp = [...bar.children].find((s) => s.textContent.trim()[0].toLowerCase() === k);
+      if (sp) { e.preventDefault(); showMenu(sp); return; }
+    }
+  }
   if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('q').focus(); $('q').select(); return; }
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
   if (e.ctrlKey && e.key.toLowerCase() === 'z' && A && A.edits.length) { e.preventDefault(); A.edits.pop(); closeProps(); rebuild(); }

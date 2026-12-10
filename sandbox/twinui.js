@@ -21,13 +21,20 @@
 
 // fixed markup constants below (no data in them), so insertAdjacentHTML is safe here
 document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
-  <div class="btns" style="margin-top:4px">
-    <button id="twHelp" title="Mark the camera on the map, where it looks and how high it is - the fastest, surest calibration">Help calibrate...</button>
-    <button id="twAuto" title="Watch the traffic for about a minute and work out where the camera is looking">Auto calibrate</button>
-    <button id="twMove" disabled title="Drag the camera spot and the warp points on the map itself to align the view by hand">Move on map...</button>
-    <button id="twAdj" disabled title="Change the camera's own height, direction and tilt by hand - the picture follows live">Adjust view...</button>
-    <button id="twCal" title="Match spots in the picture to the map by hand (fallback)">Points...</button>
-    <button id="twGo" disabled title="Track the cars in the video and put them in the simulation">Start twin</button>
+  <div class="menu" id="twMenubar">
+    <span data-m="twfile"><u>F</u>ile</span>
+    <span data-m="twedit"><u>E</u>dit</span>
+    <span data-m="twview"><u>V</u>iew</span>
+  </div>
+  <!-- hidden command row: the menu items click these buttons, so all the existing enable/disable and
+       label logic (twAuto "Cancel", twGo "Stop twin", disabled until calibrated...) stays exactly where it is -->
+  <div class="btns" id="twCmds" hidden>
+    <button id="twHelp">Help calibrate...</button>
+    <button id="twAuto">Auto calibrate</button>
+    <button id="twMove" disabled>Move on map...</button>
+    <button id="twAdj" disabled>Adjust view...</button>
+    <button id="twCal">Points...</button>
+    <button id="twGo" disabled>Start twin</button>
   </div>
   <p class="note" id="twAutoMsg" hidden></p>
   <div class="btns" id="twPtzBox" hidden><button id="twUndoAim" title="Go back to the calibration this camera had before the automatic re-aim">Back to last good</button></div>
@@ -69,6 +76,25 @@ const tw = { cam: null, pairs: [], pend: null, fit: null, view: null, calib: fal
   views: [], vi: -1, ptz: newPtz(), move: false, marks: [], mdrag: null, madd: false, adj: false };
 function newPtz() { return { ref: null, base: 0, moving: 0, last: null, busy: false, held: null, touchT: 0 }; }
 const say = (s, m) => { if (s === tw) autoMsg(m); else s.msg = m; };
+
+// Camera-window menu bar, same Win9x mechanism as the main window's (map.html MENUS/showMenu/wireMenu):
+// File = make a calibration, Edit = bend one by hand, View = run/stop the twin. Items click the hidden
+// #twCmds buttons so every existing enable/disable and label side effect keeps working untouched.
+MENUS.twfile = () => [
+  ['Help calibrate...', () => $('twHelp').click(), '', $('twHelp').disabled],
+  [tw.autoBusy ? 'Cancel auto calibrate' : 'Auto calibrate', () => $('twAuto').click(), '', $('twAuto').disabled],
+  ['Points...', () => $('twCal').click(), '', $('twCal').disabled],
+];
+MENUS.twedit = () => [
+  ['Adjust view...', () => $('twAdj').click(), '', $('twAdj').disabled],
+  ['Move on map...', () => $('twMove').click(), '', $('twMove').disabled],
+  '-',
+  ['Back to last good', () => $('twUndoAim').click(), '', $('twPtzBox').hidden],
+];
+MENUS.twview = () => [
+  [TW ? 'Stop twin' : 'Start twin', () => $('twGo').click(), '', $('twGo').disabled],
+];
+for (const sp of $('twMenubar').children) wireMenu(sp);
 
 // ---------- picture <-> video pixels ----------
 function vidRect() {   // where the picture is drawn inside the <video> box (object-fit: contain)

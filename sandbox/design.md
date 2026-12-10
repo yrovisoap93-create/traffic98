@@ -47,3 +47,13 @@
 - `twinReanchor(oldProj)` in twinui.js round-trips them through lon/lat (osmLonLat on the old plane, toXYp on
   the new) and rebuilds the fit + overlay with `setCamModel(..., save=false)` - no storage write, so a save
   after the area change can never bake the plane shift in. No-op with no session open.
+
+### Camera window uses the Win9x menu bar (twinui.js + map.html)
+- The six calibration buttons fell off the window's bottom edge, so the camera window now carries the same
+  `.menu` bar mechanism as the main window: File = Help calibrate / Auto calibrate / Points, Edit = Adjust
+  view / Move on map / Back to last good, View = Start/Stop twin.
+- The old button row survives as a hidden `#twCmds` div: menu items `.click()` those buttons, so every existing
+  enable/disable, label ("Cancel" while auto-calibrating, "Stop twin" while running) and handler stays untouched.
+- map.html: the menu wiring loop became `wireMenu(sp)` so any bar can use it; the outside-click close test is
+  `.menu` instead of `#menubar`; Alt+letter now opens the menu of the window that has focus (falls back to the
+  main bar), the way Win9x did it.
