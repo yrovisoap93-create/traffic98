@@ -124,7 +124,10 @@
         <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
         <label title="Public DOT / city traffic cameras worldwide"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
         <span style="grid-column: 1 / -1; color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;yellow camera = live video, white = photo</span>
-        <label style="grid-column: 1 / -1" title="Every calibrated live camera in view laid on the map at once. Zoomed in, the cameras in view are always started and calibrated in the background so opening one is instant; this only decides whether they're all shown."><input type="checkbox" id="vProjAll"><label for="vProjAll">Project all cams in view</label></label>
+        <label style="grid-column: 1 / -1" title="Every calibrated live camera in view laid on the map at once. Zoomed in, the cameras in view are always started and calibrated in the background so opening one is instant; this only decides whether they're all shown."><input type="checkbox" id="vProjAll" checked><label for="vProjAll">Project all cams in view</label></label>
+        <span style="grid-column: 1 / -1; display: flex; gap: 6px; align-items: center" title="Zoomed in this close, the roads in view load and simulate by themselves and every live camera in view starts and lines itself up. Open a camera only to fix one that is off."><label for="autoKm">Auto-load when the view is under</label>
+          <select id="autoKm"><option value="0">Off</option><option value="1">1 km</option><option value="2">2 km</option><option value="3">3 km</option><option value="5">5 km</option></select></span>
+        <span id="autoStat" style="grid-column: 1 / -1; color: #404040"></span>
         <span id="fleetStat" style="grid-column: 1 / -1; color: #404040"></span>
         <span style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center">
           <span id="camStat" style="color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;Loading cameras...</span><button id="camNear" style="min-width: 0; padding: 1px 6px">Nearest camera</button></span>
@@ -940,9 +943,9 @@ $('here').onclick = async () => {
   return loadBox(bbox, `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`);
 };
 // load roads (+ buildings) for bbox [s, w, n, e] and start simulating there; resolves true on success
-async function loadBox(bbox, name) {
+async function loadBox(bbox, name, quiet = false) {   // quiet: auto-load while panning - no box over the map, errors to the caller
   const km2 = ((bbox[2] - bbox[0]) * 110.6) * ((bbox[3] - bbox[1]) * 111.3 * Math.cos(((bbox[0] + bbox[2]) * Math.PI) / 360));
-  $('busy').hidden = false; $('busyMsg').textContent = 'Loading roads from OpenStreetMap...';
+  if (!quiet) { $('busy').hidden = false; $('busyMsg').textContent = 'Loading roads from OpenStreetMap...'; }
   try {
     const t0 = performance.now();
     const osm = await overpass(bbox, km2 < 4);   // buildings only for a neighbourhood: thousands of them otherwise
@@ -959,6 +962,7 @@ async function loadBox(bbox, name) {
     loadArea({ name, bbox, osm: roads, buildings });
   } catch (err) {
     console.error(err); window.lastLoadError = String(err && err.stack || err);
+    if (quiet) return false;
     $('busyMsg').textContent = 'Could not load this view: ' + err.message;   // Win98-style error stays in the box
     setTimeout(() => { $('busy').hidden = true; }, 6000);
     return false;
@@ -966,6 +970,46 @@ async function loadBox(bbox, name) {
   $('busy').hidden = true;
   return true;
 }
+// ---------- auto-load: zoomed in closer than the chosen distance, the view simulates itself ----------
+// The view's size is measured straight down at the center (a tilted view's bounds reach the horizon). When the view
+// leaves the simulated area, the roads around it load (view + half a view of margin each side, at most ~5 x 5 km).
+// camfleet.js uses the same distance to start the cameras in view and line them up in the background.
+const AUTO = { km: +(localStorage.getItem('autoKm') ?? 3), busy: false, failT: 0, t: null };
+$('autoKm').value = String(AUTO.km);
+function viewKm() {   // the larger side of the screen, in km, at the map center
+  const c = map.getCenter(), mpp = (40075016 * Math.cos((c.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
+  const cv = map.getCanvas();
+  return (mpp * Math.max(cv.clientWidth, cv.clientHeight)) / 1000;
+}
+const autoOn = () => AUTO.km > 0 && viewKm() <= AUTO.km;
+const autoStat = (t) => { $('autoStat').textContent = t ? '    ' + t : ''; };
+function autoCheck() {
+  if (!AUTO.km) return autoStat('');
+  if (!autoOn()) return autoStat(`Zoom in closer (view under ${AUTO.km} km) to auto-load roads and cameras.`);
+  const c = map.getCenter(), half = viewKm() / 2, dLat = half / 110.6, dLon = half / (111.3 * Math.cos((c.lat * Math.PI) / 180));
+  const b = A && A.base && A.base.bbox;
+  const inside = b && c.lat - dLat >= b[0] && c.lat + dLat <= b[2] && c.lng - dLon >= b[1] && c.lng + dLon <= b[3];
+  if (inside) return autoStat('Simulating this view.');
+  if (AUTO.busy || (typeof camAreaLoad !== 'undefined' && camAreaLoad) || (typeof tw !== 'undefined' && (tw.move || tw.adj || tw.calib))) return;   // a load is running / the user is aiming a camera
+  if (A && A.edits.length) return autoStat('Auto-load paused: this area has road edits (Undo all, or File > Simulate this view).');
+  if (Date.now() - AUTO.failT < 20e3) return;
+  const k = Math.min(2 * half, 2.5) / half;   // view + half a view each side, at most 5 x 5 km
+  const bbox = [c.lat - dLat * k, c.lng - dLon * k, c.lat + dLat * k, c.lng + dLon * k].map((v) => +v.toFixed(4));
+  AUTO.busy = true; autoStat('Loading the roads in view...');
+  loadBox(bbox, `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`, true).then((ok) => {
+    AUTO.busy = false;
+    if (!ok) { AUTO.failT = Date.now(); return autoStat('Could not load the roads here (OpenStreetMap busy) - trying again in 20 s.'); }
+    if (!running) { running = true; $('run').textContent = 'Pause'; }
+    autoCheck();
+    if (window.fleetUpdate) fleetUpdate().catch(() => {});
+  });
+}
+$('autoKm').onchange = () => { AUTO.km = +$('autoKm').value; localStorage.setItem('autoKm', AUTO.km); autoCheck(); if (window.fleetUpdate) fleetUpdate().catch(() => {}); };
+mapReady.then(() => {
+  map.on('moveend', () => { clearTimeout(AUTO.t); AUTO.t = setTimeout(autoCheck, 1200); });
+  setTimeout(autoCheck, 1500); setInterval(() => { if (Date.now() - AUTO.failT > 20e3) autoCheck(); }, 20e3);
+});
+
 // roads (+ buildings) for a box. Through serve.js: it races the Overpass mirrors and keeps a disk copy, so
 // loading the same place again is instant. Opened without serve.js: straight to Overpass (POST, mirrors raced).
 async function overpass(bbox, bld) {   // public Overpass servers are flaky: one retry before giving up

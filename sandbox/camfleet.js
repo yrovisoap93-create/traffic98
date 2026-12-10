@@ -1,7 +1,9 @@
 // camfleet.js - street cameras worked on in the background (design 11m), with a stream governor
 // Zoomed in on a small area (zoom >= 14), every live-video camera in view gets a hidden video: details fetched, stream
-// attached, saved calibration loaded, aerial-photo paint prepared. Opening one is then instant. A camera with no
-// calibration waits for the user (Help calibrate in the camera window).
+// attached, saved calibration loaded, aerial-photo paint prepared. Opening one is then instant. A camera with no calibration
+// lines itself up in the background from the road paint vs the aerial photo (fleetAlign, one camera at a time); the
+// user opens a camera only to fix one that came out off (Adjust view...) or that could not line itself up.
+// "Zoomed in" = the Auto-load distance in the main window (map.html autoOn), or zoom >= 14 when that is Off.
 // "Project all cams in view" lays every calibrated one on the map at once.
 //
 // Governor: decoding video is the expensive part, so only cameras the user can SEE are allowed to stream.
@@ -83,6 +85,47 @@ function fleetLoad(s) {   // saved calibration -> ground picture (if shown) + pr
     if (s.v.videoWidth) go(); else s.v.addEventListener('loadedmetadata', go, { once: true });
   }
 }
+// Background auto-align: the same road-paint match the camera window runs on open (twinui.js autoChain step 1),
+// on the fleet camera's own hidden video. Needs the camera inside the simulated area (auto-load brings it there).
+// A confident fit (>= 45% of the paint lining up) is saved as that camera's calibration and shown on the map;
+// otherwise the camera is left for the user (opening it runs the full chain, traffic-watch fallback included).
+async function fleetAlign(s) {
+  FLEET.aligning = s; s.alignTried = true; s.msg = 'lining up';
+  const c = s.cam, done = (msg) => { s.msg = msg; if (FLEET.aligning === s) FLEET.aligning = null; fleetStat(); };
+  const alive = () => FLEET.cams.get(s.i) === s && !s.inWin && !sameCam(s) && camInArea(c);
+  try {
+    const g = toXYp(c.lon, c.lat), proj0 = A.proj;
+    if (!A.net.list.some((e) => e.pts.some(([x, y]) => Math.hypot(x - g.x, y - g.y) < LC.R))) return done('no roads near it');
+    const frames = [];
+    for (let k = 0; k < 5 && alive(); k++) { const f = grabFrame(s); if (f && (!frames.length || f.W === frames[0].W)) frames.push(f); await new Promise((ok) => setTimeout(ok, 600)); }
+    if (!frames.length) return done('no picture');
+    const fr = frames[0], n = fr.W * fr.H * 4, u = new Uint8ClampedArray(n);   // brightest-ever union (night: paint the beams swept)
+    for (const f of frames) for (let i = 0; i < n; i++) u[i] = Math.max(u[i], f.rgba[i]);
+    const frC = { ...fr, rgba: u }, D = Math.PI / 180, f0 = fr.W / 2 / Math.tan(22.5 * D);
+    const G = await groundFor(c, g);
+    let best = null;
+    for (const h of [10, 15]) {
+      if (!alive() || A.proj !== proj0) { s.alignTried = false; return done(''); }   // area changed under it: try again later
+      const r = await aimSplit(G, frC, { x: g.x, y: g.y, h, yaw: 0, pitch: Math.atan2(h, 60), f: f0, roll: 0 }, { lock: true, pitchSpan: 15, zoomSpan: 3 });
+      if (r.ok && r.r && (!best || r.r.fit > best.r.fit)) best = r;
+    }
+    if (!alive() || A.proj !== proj0) { s.alignTried = false; return done(''); }
+    if (localStorage.getItem('twin:' + c.name)) return done('');   // calibrated meanwhile (window): don't overwrite
+    if (!best || !best.r || best.r.fit < 0.45) return done('could not line up - open it to calibrate');
+    const p = scaleCam(best.r.p, 1 / fr.k);
+    s.pins = []; s.autoP = p; s.views = []; s.vi = -1; s.ptz = newPtz();
+    setCamModel(p, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k), true, s);
+    pinView(thumbOf(fr.rgba, fr.W, fr.H, fr.top), s);
+    s.savedAt = localStorage.getItem('twin:' + c.name);
+    done(`lined up ${Math.round(best.r.fit * 100)}%`);
+  } catch (err) { console.error(err); done('aerial photo did not load'); }
+}
+function fleetAlignNext() {   // one at a time, nearest the middle of the screen first, only cameras in view
+  if (FLEET.aligning || !A || !A.net || document.hidden) return;
+  const s = [...FLEET.cams.values()].filter((q) => q.cam && q.v && q.v.readyState >= 2 && !q.camP && !q.alignTried && !q.inWin && !sameCam(q) &&
+    !localStorage.getItem('twin:' + q.cam.name) && camInArea(q.cam) && fleetOnScreen(q)).sort((a, b) => a.rank - b.rank)[0];
+  if (s) fleetAlign(s);
+}
 function fleetDrop(i) {
   const s = FLEET.cams.get(i); if (!s) return;
   FLEET.cams.delete(i);
@@ -91,7 +134,7 @@ function fleetDrop(i) {
   if (s.v) { s.v.removeAttribute('src'); s.v.load(); s.v.remove(); }
 }
 function fleetPick() {   // which cameras should be attached now (nearest the middle of the screen first)
-  if (!CAMS || map.getZoom() < FLEET.ZOOM || !$('vCams').checked) return [];
+  if (!CAMS || !$('vCams').checked || (AUTO.km ? !autoOn() : map.getZoom() < FLEET.ZOOM)) return [];
   const b = map.getBounds(), c = map.getCenter(), k = Math.cos((c.lat * Math.PI) / 180), out = [];
   CAMS.forEach(([lo, la, kind], i) => {
     if (kind === 2 && lo >= b.getWest() && lo <= b.getEast() && la >= b.getSouth() && la <= b.getNorth()) out.push([((lo - c.lng) * k) ** 2 + (la - c.lat) ** 2, i]);
@@ -128,7 +171,7 @@ function fleetGovern() {   // decide live / peek / paused for every attached cam
   const hidden = document.hidden;
   // candidates: projected (or held off the map while a PTZ move is re-aimed - it needs video to find its view
   // again), on screen, not the window's camera
-  const cand = hidden ? [] : all.filter((s) => (s.show || (fleetAll() && s.camP && s.ptz.held)) && !s.inWin && fleetOnScreen(s));
+  const cand = hidden ? [] : all.filter((s) => (s.show || (fleetAll() && s.camP && s.ptz.held) || FLEET.aligning === s) && !s.inWin && fleetOnScreen(s));
   cand.forEach((s) => { const p = map.project([s.cam.lon, s.cam.lat]); s.dist = Math.hypot(p.x - c.x, p.y - c.y); });
   cand.sort((a, b) => a.dist - b.dist);
   const fixed = cand.length > FLEET.live ? FLEET.live - FLEET.PEEKS : cand.length;
@@ -178,6 +221,7 @@ function fleetTick() {   // once a second: attach a few, govern, keep shown/hidd
   }
   fleetGovern();
   fleetAdapt();
+  fleetAlignNext();
   // PTZ watch: live cameras only (a paused picture can't move), spread over the second
   const list = [...FLEET.cams.values()].filter((s) => s.camP && !s.inWin && s.state === 'live' && !(Date.now() - (s.resumeT || 0) < 4000)), n = list.length;
   list.forEach((s, j) => setTimeout(() => { if (FLEET.cams.get(s.i) === s) ptzTick(s).catch((err) => console.error(err)); }, (1000 * j) / Math.max(1, n)));
@@ -206,9 +250,11 @@ function fleetStat() {
   const el = $('fleetStat'); if (!el) return;
   const all = [...FLEET.cams.values()].filter((s) => s.cam), cal = all.filter((s) => s.camP).length, shown = all.filter((s) => s.show).length;
   const cnt = (k) => all.filter((s) => s.state === k).length, wait = [...FLEET.cams.values()].filter((s) => s.pending).length;
-  el.textContent = !all.length && !wait ? (map.getZoom() < FLEET.ZOOM ? '    Zoom in to start the cameras in view.' : '    No live cameras in view.')
+  const lining = FLEET.aligning && FLEET.aligning.cam ? ` Lining up ${FLEET.aligning.cam.name}...` : '';
+  const left = all.filter((s) => !s.camP && /could not/.test(s.msg)).length;
+  el.textContent = !all.length && !wait ? ((AUTO.km ? autoOn() : map.getZoom() >= FLEET.ZOOM) ? '    No live cameras in view.' : '    Zoom in to start the cameras in view.')
     : `    ${all.length} cameras: ${cnt('live')} live, ${cnt('peek')} refreshing, ${cnt('paused')} paused` + (wait ? `, ${wait} starting` : '') +
-      ` (limit ${FLEET.live}, ${Math.round(1000 / FLEET.perf.ema)} fps). ${cal} calibrated` + (cal < all.length ? ' (open one to help calibrate it)' : '') +
+      ` (limit ${FLEET.live}, ${Math.round(1000 / FLEET.perf.ema)} fps). ${cal} lined up` + (left ? `, ${left} need you (open to calibrate)` : '') + '.' + lining +
       (fleetAll() ? `, ${shown} on the map` : '');
 }
 let fleetT = null;

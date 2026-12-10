@@ -938,7 +938,14 @@ function stopTwin(keep = true) {
 // Round-trip them through geo so the camera stays glued to its true spot - and so a save after the
 // area change can never bake the plane shift into storage. Nothing to re-anchor with no session open.
 function twinReanchor(oldProj) {
-  if (!oldProj || !A || !A.proj || !tw.camP) return;
+  if (!oldProj || !A || !A.proj) return;
+  for (const k in GROUND) delete GROUND[k];   // aerial paint is cut in plane meters: recut in the new plane
+  // background cameras: reload their saved calibration (stored in lon/lat) into the new plane, save nothing
+  if (typeof FLEET !== 'undefined') for (const s of FLEET.cams.values()) if (s.camP && s.cam && !s.inWin) {
+    const saved = JSON.parse(localStorage.getItem('twin:' + s.cam.name) || 'null');
+    if (saved && saved.cam) { s.ptz = newPtz(); loadCamModel(saved, s); s.savedAt = localStorage.getItem('twin:' + s.cam.name); }
+  }
+  if (!tw.camP) return;
   const mv = (x, y) => { const g = toXYp(...osmLonLat(oldProj, x, y)); return [g.x, g.y]; };
   let g = mv(tw.camP.x, tw.camP.y); tw.camP.x = g[0]; tw.camP.y = g[1];
   if (tw.autoP) { g = mv(tw.autoP.x, tw.autoP.y); tw.autoP.x = g[0]; tw.autoP.y = g[1]; }
