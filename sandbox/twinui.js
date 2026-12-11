@@ -100,6 +100,7 @@ MENUS.twedit = () => [
   '-',
   ['Adjust view...', () => $('twAdj').click(), '', $('twAdj').disabled],
   ['Move on map...', () => $('twMove').click(), '', $('twMove').disabled],
+  [tw.point ? 'Point where it looks (click the map...)' : 'Point where it looks...', () => pointOpen(!tw.point), '', !tw.camP],
   [tw.alts && tw.alts.cam === tw.cam ? `Try another direction (${tw.altI + 1} of ${tw.alts.list.length})` : 'Try another direction', () => useDirAlt(tw.altI + 1), '', !(tw.alts && tw.alts.cam === tw.cam)],
   ['Trim video...', () => $('twTrim').click(), '', false],
   '-',
@@ -1035,6 +1036,24 @@ function useDirAlt(i) {   // Edit > Try another direction: swap to the next head
   pinView(a.th);
   autoMsg(`Direction ${tw.altI + 1} of ${a.list.length} (compass ${Math.round(((90 - p.yaw * 180 / Math.PI) % 360 + 360) % 360)}\u00b0, ${Math.round(a.list[tw.altI].r.fit * 100)}% of the paint lines up). Edit > Try another direction for the next one.`);
 }
+// Layer 2 of the direction fix: one map click = where the middle of the picture looks. Only the heading turns; auto's
+// tilt, zoom and height stay (calbench pointbench2.js: 12/14 within 10 deg; re-searching the paint after drifted, 9/14).
+function pointOpen(on) {
+  tw.point = !!(on && tw.camP);
+  map.getCanvas().style.cursor = tw.point ? 'crosshair' : '';
+  if (tw.point) autoMsg('Click the map where the middle of the camera picture is looking (the road it points down).');
+}
+map.on('click', (e) => {
+  if (!tw.point || !tw.camP || !tw.view) return;
+  const p = tw.camP, g = toXYp(e.lngLat.lng, e.lngLat.lat);
+  pointOpen(false);
+  if (Math.hypot(g.x - p.x, g.y - p.y) < 3) return autoMsg('That click is on the camera itself - click further out along the road it looks down.');
+  const v = tw.views[tw.vi]; if (v) v.manual = true;   // aim set by hand: the auto touch-up never overwrites it
+  const q = { ...p, yaw: Math.atan2(g.y - p.y, g.x - p.x) };
+  setCamModel(q, tw.view.W, tw.view.H);
+  if (tw.adj) adjSync();
+  autoMsg(`Turned to compass ${Math.round(((90 - q.yaw * 180 / Math.PI) % 360 + 360) % 360)}\u00b0. Still a bit off? Edit > Adjust view... for fine control (Snap tightens it).`);
+});
 // PTZ with marked views: search +-20 deg around each marked view center (tilt aimed at it) instead of the full circle
 async function aimSwings(G, fr, p0, swings) {
   const n = Math.max(1, Math.round(POOL.n / swings.length)), SPAN = 20, D = Math.PI / 180, jobs = [];
@@ -1366,7 +1385,7 @@ async function autoChain(c) {
     const list = dirAlts(all.filter((r) => r.r.fit >= 0.3));
     tw.alts = list.length > 1 ? { cam: c, list, k: fr.k, W: Math.round(fr.W / fr.k), H: Math.round(fr.H / fr.k), th } : null; tw.altI = 0;
     autoMsg(`Auto-calibrated from the road paint: ${Math.round(best.r.fit * 100)}% of the paint lines up. Overlay is on and saved for this camera - ` +
-      (tw.alts ? `facing the wrong way? Edit > Try another direction (${list.length - 1} more). ` : '') + 'Adjust view... if it still looks off.');
+      `facing the wrong way? Edit > ${tw.alts ? `Try another direction (${list.length - 1} more) or ` : ''}Point where it looks... ` + 'Adjust view... if it still looks off.');
     return;
   }
   // step 2: the paint did not agree enough - watch traffic for cars (slower; needs cars in the picture)
@@ -1376,7 +1395,7 @@ async function autoChain(c) {
 
 // ---------- wiring ----------
 function twinOpenCam(c) {   // called by openCam: load this camera's saved calibration, or ask for help
-  cancelAuto(); autoMsg(''); helpOpen(false);
+  cancelAuto(); autoMsg(''); helpOpen(false); pointOpen(false);
   stopTwin(); tw.cam = c; camOpShow(); tw.pairs = []; tw.pend = null; tw.fit = null; tw.view = null; tw.calib = false;
   tw.camP = tw.autoP = null; tw.pins = []; tw.lines = [];
   $('twMove').disabled = true; moveOpen(false);
