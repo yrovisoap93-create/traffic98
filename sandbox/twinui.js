@@ -100,6 +100,7 @@ MENUS.twedit = () => [
   '-',
   ['Adjust view...', () => $('twAdj').click(), '', $('twAdj').disabled],
   ['Move on map...', () => $('twMove').click(), '', $('twMove').disabled],
+  [tw.alts && tw.alts.cam === tw.cam ? `Try another direction (${tw.altI + 1} of ${tw.alts.list.length})` : 'Try another direction', () => useDirAlt(tw.altI + 1), '', !(tw.alts && tw.alts.cam === tw.cam)],
   ['Trim video...', () => $('twTrim').click(), '', false],
   '-',
   ['Back to last good', () => $('twUndoAim').click(), '', $('twPtzBox').hidden],
@@ -1014,7 +1015,25 @@ function ptzCall(msg) {
 async function aimSplit(G, fr, p0, o) {   // full-circle re-aim: heading slices side by side, best fit wins
   const sl = aimSlices(POOL.n), rs = await Promise.all(sl.map((q) => ptzCall({ type: 'aim', G, rgba: fr.rgba, W: fr.W, H: fr.H, top: fr.top, p0: { ...p0, yaw: p0.yaw + q.off }, o: { ...o, yawSpan: q.span } })));
   const good = rs.filter((r) => r.ok && r.r);
-  return good.length ? good.reduce((a, b) => (b.r.cost < a.r.cost ? b : a)) : rs[0];
+  const w = good.length ? good.reduce((a, b) => (b.r.cost < a.r.cost ? b : a)) : rs[0];
+  return { ...w, all: good };   // every slice's best: the other directions the paint also fits
+}
+// The paint fits several headings about as well (lanes look alike both ways); auto calibrate's pick is right about
+// half the time, but the right heading is among the distinct runner-ups ~70% (calbench dirbench.js). Keep them, best fit first.
+function dirAlts(rs) {
+  const D = Math.PI / 180, out = [];
+  for (const r of rs.sort((a, b) => b.r.fit - a.r.fit))
+    if (out.every((q) => Math.abs((((r.r.p.yaw - q.r.p.yaw) / D) % 360 + 540) % 360 - 180) > 30)) out.push(r);
+  return out.slice(0, 6);
+}
+function useDirAlt(i) {   // Edit > Try another direction: swap to the next heading the paint also fit
+  const a = tw.alts, c = tw.cam; if (!a || !c) return;
+  tw.altI = i % a.list.length;
+  const p = scaleCam(a.list[tw.altI].r.p, 1 / a.k);
+  tw.pairs = []; tw.pins = []; tw.autoP = p; tw.views = []; tw.vi = -1; tw.ptz = newPtz();
+  setCamModel(p, a.W, a.H);
+  pinView(a.th);
+  autoMsg(`Direction ${tw.altI + 1} of ${a.list.length} (compass ${Math.round(((90 - p.yaw * 180 / Math.PI) % 360 + 360) % 360)}\u00b0, ${Math.round(a.list[tw.altI].r.fit * 100)}% of the paint lines up). Edit > Try another direction for the next one.`);
 }
 // PTZ with marked views: search +-20 deg around each marked view center (tilt aimed at it) instead of the full circle
 async function aimSwings(G, fr, p0, swings) {
@@ -1326,7 +1345,7 @@ async function autoChain(c) {
   // step 1: road paint from the aerial photo: heading all the way round, tilt and zoom searched, two mast heights
   step(`Auto-calibrating: lining up the road paint from the aerial photo (${POOL.n} threads)...`);
   const D = Math.PI / 180, f0 = fr.W / 2 / Math.tan(22.5 * D);
-  let best = null;
+  let best = null, all = [];
   try {
     delete GROUND[c.name];   // cut the paint around this camera fresh
     const G = await groundFor(c, g);
@@ -1334,6 +1353,7 @@ async function autoChain(c) {
     for (const h of [10, 15]) {
       const r = await aimSplit(G, frC, { x: g.x, y: g.y, h, yaw: 0, pitch: Math.atan2(h, 60), f: f0, roll: 0 }, { lock: true, pitchSpan: 15, zoomSpan: 3 });
       if (!alive()) return;
+      all.push(...(r.all || []));
       if (r.ok && r.r && (!best || r.r.fit > best.r.fit)) best = r;
     }
   } catch (err) { if (alive()) step('Auto-calibrating: the aerial photo would not load (' + err.message + '); watching traffic instead.'); }
@@ -1341,8 +1361,12 @@ async function autoChain(c) {
     const p = scaleCam(best.r.p, 1 / fr.k);
     tw.pairs = []; tw.pins = []; tw.autoP = p; tw.views = []; tw.vi = -1; tw.ptz = newPtz();
     setCamModel(p, Math.round(fr.W / fr.k), Math.round(fr.H / fr.k));
-    pinView(thumbOf(fr.rgba, fr.W, fr.H, fr.top));
-    autoMsg(`Auto-calibrated from the road paint: ${Math.round(best.r.fit * 100)}% of the paint lines up. Overlay is on and saved for this camera - Adjust view... if it still looks off.`);
+    const th = thumbOf(fr.rgba, fr.W, fr.H, fr.top);
+    pinView(th);
+    const list = dirAlts(all.filter((r) => r.r.fit >= 0.3));
+    tw.alts = list.length > 1 ? { cam: c, list, k: fr.k, W: Math.round(fr.W / fr.k), H: Math.round(fr.H / fr.k), th } : null; tw.altI = 0;
+    autoMsg(`Auto-calibrated from the road paint: ${Math.round(best.r.fit * 100)}% of the paint lines up. Overlay is on and saved for this camera - ` +
+      (tw.alts ? `facing the wrong way? Edit > Try another direction (${list.length - 1} more). ` : '') + 'Adjust view... if it still looks off.');
     return;
   }
   // step 2: the paint did not agree enough - watch traffic for cars (slower; needs cars in the picture)
