@@ -1159,6 +1159,8 @@ const MENUS = {
     ['Open road edits...', () => $('editsFile').click()],
     ['Save road edits...', saveEdits, '', !A || !A.edits.length],
     '-',
+    ['Share my camera calibrations...', () => sharedCalExport()],
+    '-',
     ['Save picture of map', () => { map.once('render', () => { const a = document.createElement('a'); a.href = map.getCanvas().toDataURL('image/png'); a.download = 'traffic98-map.png'; a.click(); }); map.triggerRepaint(); }],
   ],
   edit: () => [
@@ -1296,5 +1298,6 @@ new MutationObserver((ms) => { for (const x of ms) if (!x.target.hidden) request
 <script src="camfleet.js"></script>
 <script src="livesignal.js"></script>
 <script src="livedemand.js"></script>
+<script src="sharedcal.js"></script>
 </body>
 </html>

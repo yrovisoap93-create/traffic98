@@ -12,6 +12,8 @@ const OUT = path.join(__dirname, '..', '_site');
   fs.mkdirSync(path.join(OUT, 'data'), { recursive: true }); fs.mkdirSync(path.join(OUT, 'models'), { recursive: true });
   for (const f of fs.readdirSync(__dirname)) if (/\.js$/.test(f) && !/^_|test|bench|serve|pull|diag|night|build/.test(f) || f === 'map.html') fs.copyFileSync(path.join(__dirname, f), path.join(OUT, f));
   fs.copyFileSync(path.join(__dirname, 'data', 'arlington.js'), path.join(OUT, 'data', 'arlington.js'));
+  const SC = path.join(__dirname, 'data', 'shared-calib.json');   // everyone's starting camera calibrations (sharedcal.js)
+  if (fs.existsSync(SC)) fs.copyFileSync(SC, path.join(OUT, 'data', 'shared-calib.json'));
   fs.writeFileSync(path.join(OUT, 'index.html'), '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=map.html"><a href="map.html">Traffic98</a>');
   fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
   const cams = [], counts = {}, errors = {};

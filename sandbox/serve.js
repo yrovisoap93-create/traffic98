@@ -136,6 +136,17 @@ if (u.pathname === '/lastarea') {
   res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   return res.end('{"error":"no saved area yet"}');
 }
+// POST /sharedcal - File > Share my camera calibrations: writes data/shared-calib.json (published with the site)
+if (u.pathname === '/sharedcal' && req.method === 'POST') {
+  const chunks = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > 30e6) { res.writeHead(413); return res.end('too big'); } chunks.push(c); }
+  const o = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!o || typeof o.cams !== 'object') { res.writeHead(400); return res.end('no cams'); }
+  const F = path.join(ROOT, 'data', 'shared-calib.json'), tmp = F + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(o)); fs.renameSync(tmp, F);
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  return res.end(JSON.stringify({ ok: 1, n: Object.keys(o.cams).length }));
+}
 // POST /snap - refine a camera pose: snap.py matches the video against the aerial rendered through the pose (local, CPU)
 if (u.pathname === '/snap' && req.method === 'POST') {
   const chunks = []; let n = 0;
