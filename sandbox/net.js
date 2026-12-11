@@ -110,6 +110,7 @@ function buildNet(base, edits = []) {
   }
   // ...or where more lanes come in than go out (a merge: one-way joins, or a road closure turning a bend into one)
   const junctions = new Set(Object.keys(nodes).filter((id) => ins[id].length && (deg[id] > 2 || roads[id] > 2 || ins[id].length > outs[id].length)));
+  smoothLanes(edges, nodes, ins, outs, junctions, new Set(edits.filter((x) => x.op === 'set' && x.key === 'nl').map((x) => x.edge)));
 
   // Movement conflicts: every lane end at a junction is a point on a circle around the node. Right-hand traffic:
   // the inbound lane sits just counter-clockwise of the road's direction, the outbound lane just clockwise.
@@ -171,12 +172,42 @@ const ARM_D = 0.2, SIG_Y = 4, SIG_AR = 1;   // rad lane offset on the arm circle
 // direction (radians) from the node out along the edge: atEnd = the edge's end node (inbound), else its start
 function edgeDir(e, atEnd) {
   const p = e.pts, n = p.length;
-  const o = atEnd ? p[n - 1] : p[0];
-  for (let k = 1; k < n; k++) {
+  // a stub into a merged junction's center (osm.js mergeClusters) says nothing about the road's direction: skip it
+  const k0 = (atEnd ? e.stubB : e.stubA) && n > 2 ? 1 : 0;
+  const o = atEnd ? p[n - 1 - k0] : p[k0];
+  for (let k = k0 + 1; k < n; k++) {
     const q = atEnd ? p[n - 1 - k] : p[k];
     if (Math.hypot(q[0] - o[0], q[1] - o[1]) > 0.5) return Math.atan2(q[1] - o[1], q[0] - o[0]);
   }
   return 0;
+}
+
+// Lane counts along one road (between junctions), cleaned before driving. OSM splits a road into pieces and lane tags
+// are patchy: an untagged piece gets a class default (2 lanes where both neighbours say 3), and a short piece tagged
+// one lane fewer sits in a road that really keeps its lanes (crosswalk, bridge deck, mapper detail). Each became a
+// lane drop + lane gain the sim forced every car through - a jam where real traffic never slows.
+//  - estimated count, tagged road on either side: take the tagged count (the larger if they differ)
+//  - a piece < DIP_M shorter in lanes than BOTH neighbours: raise it to the smaller neighbour
+// Only plain nodes (one way in, one way on, same direction). User edits are kept as set.
+const DIP_M = 80;
+function smoothLanes(edges, nodes, ins, outs, junctions, fixed) {
+  const nextOf = (e) => { if (junctions.has(e.to)) return null; const o = outs[e.to].filter((x) => edges[x].to !== e.from); return o.length === 1 ? edges[o[0]] : null; };
+  const prevOf = (e) => { if (junctions.has(e.from)) return null; const i = ins[e.from].filter((x) => edges[x].from !== e.to); return i.length === 1 ? edges[i[0]] : null; };
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = 0;
+    for (const id in edges) {
+      const e = edges[id];
+      if (fixed.has(id)) continue;
+      const a = prevOf(e), b = nextOf(e), na = a && a.nl, nb = b && b.nl;
+      let want = e.nl;
+      if (e.nlEst) {
+        const tagged = [a, b].filter((x) => x && !x.nlEst).map((x) => x.nl);
+        if (tagged.length) want = Math.max(...tagged);
+      } else if (na && nb && e.len < DIP_M && e.nl < Math.min(na, nb)) want = Math.min(na, nb);
+      if (want && want !== e.nl) { e.nl = want; e.nlSmoothed = true; changed++; }
+    }
+    if (!changed) break;
+  }
 }
 
 // do movements (in1->out1) and (in2->out2) through junction `node` cross?
@@ -641,7 +672,11 @@ function stepNet(S) {
     if (nlOf(net, edgeOf(c)) > 1) {
       const LE = laneEnd(S, c, c.lane, Math.max(S.p.approach, c.v * 6));
       if (LE && !net.junctions.has(LE.node)) {
-        const a4 = nIdm(ov, ov, LE.dist - 1 + myMoved, d.v0, d.T, 0.5, d.a, d.b);
+        // drivers in an ending lane hold speed and look for a gap; they only slow when the end gets close, with the
+        // steady braking that just stops them at it. (Treating the end as a parked car 6 s ahead had IDM brake hard
+        // ~100 m out, every car, gap or no gap - a slowdown at every lane drop that real roads don't have.)
+        const dd = LE.dist - 1 + myMoved, needB = (ov * ov) / (2 * Math.max(dd - 2, 0.5));
+        const a4 = dd < 15 ? nIdm(ov, ov, dd, d.v0, d.T, 0.5, d.a, d.b) : needB > 0.5 * d.b ? -needB : Infinity;
         if (a4 < acc) { acc = a4; why = 'lane'; at = LE.node; lead = null; }
       }
     }
@@ -677,6 +712,14 @@ function stepNet(S) {
       c.ri++;
       if (c.loop && c.ri >= c.route.length) c.ri -= c.route.length;
       c.lane = laneTo(net, c.lane, from, to);
+      // a lane opens up (more lanes out than in, road just continues): the driver drifts into whichever of the
+      // lanes it now borders suits the route, as on a real taper, instead of needing a lane change afterwards
+      const nIn = nlOf(net, from), nOut = nlOf(net, to);
+      if (nOut > nIn && c.lane === nIn - 1 && !net.junctions.has(net.edges[from].to)) {
+        const keep = c.lane;
+        const room = (l) => { const a = S.on[laneKey(to, l)], T = a && a[a.length - 1]; return !T || T === c || T.s - T.len > c.s + 2 + c.v; };
+        for (let l = keep; l < nOut; l++) { if (l > keep && !room(l)) break; c.lane = l; if (!laneEnd(S, c, l, LC_LOOK)) break; c.lane = keep; }
+      }
     }
   }
   if (gone.length) S.cars = S.cars.filter((c) => !gone.includes(c));

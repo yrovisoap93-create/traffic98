@@ -145,9 +145,14 @@ function mergeClusters(nodes, edges) {
     const f = to[e.from] || e.from, t = to[e.to] || e.to;
     if (f === t) continue;   // the stub inside the intersection: gone
     const pts = e.pts.map((p) => p.slice());
-    if (f !== e.from) pts[0] = [nodes[f].x, nodes[f].y];
-    if (t !== e.to) pts[pts.length - 1] = [nodes[t].x, nodes[t].y];
-    out.push({ ...e, from: f, to: t, pts });
+    // keep the road's own end and add a stub to the merged center: the stub lies inside the junction box. (Moving the
+    // end point itself bent a divided road's carriageway across the junction, and its approach direction with it -
+    // a straight-through car read as a turn, so lanes, conflicts and priority were all wrong there.)
+    const stubA = f !== e.from && Math.hypot(pts[0][0] - nodes[f].x, pts[0][1] - nodes[f].y) > 0.5;
+    const stubB = t !== e.to && Math.hypot(pts[pts.length - 1][0] - nodes[t].x, pts[pts.length - 1][1] - nodes[t].y) > 0.5;
+    if (f !== e.from) { if (stubA) pts.unshift([nodes[f].x, nodes[f].y]); else pts[0] = [nodes[f].x, nodes[f].y]; }
+    if (t !== e.to) { if (stubB) pts.push([nodes[t].x, nodes[t].y]); else pts[pts.length - 1] = [nodes[t].x, nodes[t].y]; }
+    out.push({ ...e, from: f, to: t, pts, stubA: stubA || undefined, stubB: stubB || undefined });
   }
   return out;
 }
