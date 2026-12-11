@@ -96,6 +96,8 @@ MENUS.twfile = () => [
   ['Points...', () => $('twCal').click(), '', $('twCal').disabled],
 ];
 MENUS.twedit = () => [
+  [tw.ok ? 'Checked: looks right (click to undo)' : 'Mark as checked (looks right)', () => { tw.ok = !tw.ok; saveViews(); }, '', !tw.camP],
+  '-',
   ['Adjust view...', () => $('twAdj').click(), '', $('twAdj').disabled],
   ['Move on map...', () => $('twMove').click(), '', $('twMove').disabled],
   ['Trim video...', () => $('twTrim').click(), '', false],
@@ -318,7 +320,9 @@ function saveViews(s = tw) {
   if (s.vi < 0 || !s.views[s.vi]) { s.views.push({}); s.vi = s.views.length - 1; }   // trim on an uncalibrated cam still has to survive the reload
   const v = s.views[s.vi];   // top level = the view in use now (what older saves had), plus every known view
   localStorage.setItem('twin:' + s.cam.name, JSON.stringify({ cam: v.cam, auto: v.auto, pins: v.pins, W: v.W, H: v.H, vi: s.vi, manual: !!v.manual, swings: s.swings || null, trim: s.trim || null,
-    views: s.views.slice(-8).map((q) => ({ cam: q.cam, auto: q.auto, pins: q.pins, W: q.W, H: q.H, thumb: q.thumb, base: q.base, t: q.t, manual: !!q.manual })) }));
+    views: s.views.slice(-8).map((q) => ({ cam: q.cam, auto: q.auto, pins: q.pins, W: q.W, H: q.H, thumb: q.thumb, base: q.base, t: q.t, manual: !!q.manual })),
+    at: [s.cam.lon, s.cam.lat], ok: !!s.ok }));
+  if (s === tw && typeof camMarks === 'function') camMarks();   // recolour this camera's map icon
 }
 function loadCamModel(saved, s = tw) {
   s.swings = saved.swings || null;   // PTZ: the user's marked view centers [[lon, lat], ...]
@@ -1358,6 +1362,7 @@ function twinOpenCam(c) {   // called by openCam: load this camera's saved calib
   $('twCalBox').hidden = true;
   ensureCamArea(c);   // clicking a camera = its roads load and traffic runs there, without being asked
   const saved = JSON.parse(localStorage.getItem('twin:' + c.name) || 'null');
+  tw.ok = !!(saved && saved.ok);
   if (saved && !saved.cam && saved.trim) {   // trim-only save: lon/lat needs no roads - apply now, load roads behind it
     loadCamModel(saved); ensureCamArea(c); return;
   }

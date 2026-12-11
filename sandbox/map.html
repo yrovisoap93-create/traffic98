@@ -123,7 +123,7 @@
         <label><input type="checkbox" id="vTer"><label for="vTer">Terrain (hills)</label></label>
         <label><input type="checkbox" id="vRoad" checked><label for="vRoad">Road speed</label></label>
         <label title="Public DOT / city traffic cameras worldwide"><input type="checkbox" id="vCams" checked><label for="vCams">Traffic cams</label></label>
-        <span style="grid-column: 1 / -1; color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;yellow camera = live video, white = photo</span>
+        <span style="grid-column: 1 / -1; color: #404040">&nbsp;&nbsp;&nbsp;&nbsp;yellow = live video, white = photo, green = lined up by you, blue = auto only</span>
         <label style="grid-column: 1 / -1" title="Every calibrated live camera in view laid on the map at once. Zoomed in, the cameras in view are always started and calibrated in the background so opening one is instant; this only decides whether they're all shown."><input type="checkbox" id="vProjAll" checked><label for="vProjAll">Project all cams in view</label></label>
         <span style="grid-column: 1 / -1; display: flex; gap: 6px; align-items: center" title="Zoomed in this close, the roads in view load and simulate by themselves and every live camera in view starts and lines itself up. Open a camera only to fix one that is off."><label for="autoKm">Auto-load when the view is under</label>
           <select id="autoKm"><option value="0">Off</option><option value="1">1 km</option><option value="2">2 km</option><option value="3">3 km</option><option value="5">5 km</option></select></span>
@@ -330,6 +330,8 @@ map.once('style.load', async () => {
   // every public traffic camera we know of (worldwide, from serve.js /cams); clustered so 40k points stay fast
   map.addImage('cam-v', camIcon('#ffd800'), { pixelRatio: 2 });   // live video: yellow
   map.addImage('cam-i', camIcon('#ffffff'), { pixelRatio: 2 });   // still image (refreshes): white
+  map.addImage('cam-ok', camIcon('#30e030'), { pixelRatio: 2 });  // view adjusted or checked by you: green
+  map.addImage('cam-auto', camIcon('#60c8ff'), { pixelRatio: 2 }); // lined up by auto calibrate only, not checked: blue
   map.addSource('cams', { type: 'geojson', data: FC([]), cluster: true, clusterRadius: 38, clusterMaxZoom: 11 });
   map.addLayer({ id: 'camClu', type: 'circle', source: 'cams', filter: ['has', 'point_count'],
     paint: { 'circle-color': '#ffd800', 'circle-stroke-color': '#000', 'circle-stroke-width': 2.5,
@@ -337,7 +339,7 @@ map.once('style.load', async () => {
   map.addLayer({ id: 'camCluN', type: 'symbol', source: 'cams', filter: ['has', 'point_count'],
     layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-allow-overlap': true } });
   map.addLayer({ id: 'camPt', type: 'symbol', source: 'cams', filter: ['!', ['has', 'point_count']],
-    layout: { 'icon-image': ['case', ['==', ['get', 'k'], 2], 'cam-v', 'cam-i'], 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 15, 1.15] } });
+    layout: { 'icon-image': ['case', ['==', ['get', 'd'], 2], 'cam-ok', ['==', ['get', 'd'], 1], 'cam-auto', ['==', ['get', 'k'], 2], 'cam-v', 'cam-i'], 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 15, 1.15] } });
   map.on('sourcedata', (e) => { if (e.sourceId === 'cars' && e.isSourceLoaded) carsBusy = false; });
   map.on('click', 'camClu', (e) => map.easeTo({ center: e.features[0].geometry.coordinates, zoom: map.getZoom() + 2.5 }));
   map.on('click', 'camPt', (e) => { if (typeof tw !== 'undefined' && tw.move) return; openCamAt(+e.features[0].properties.i); });
@@ -569,7 +571,8 @@ function camStat(err) {   // say how many cameras there are and how many are in 
   const b = map.getBounds(); let n = 0;
   for (const [lo, la] of CAMS) if (lo >= b.getWest() && lo <= b.getEast() && la >= b.getSouth() && la <= b.getNorth()) n++;
   el.style.color = '#404040'; $('camNear').disabled = false;
-  el.textContent = `${CAMS.length.toLocaleString()} cameras, ${n} in view` + (!$('vCams').checked ? ' (hidden)' : '');
+  let ok = 0, au = 0; for (const d of CAMD.values()) d === 2 ? ok++ : au++;
+  el.textContent = `${CAMS.length.toLocaleString()} cameras, ${n} in view` + (ok || au ? ` | ${ok} checked by you (green), ${au} auto only (blue)` : '') + (!$('vCams').checked ? ' (hidden)' : '');
 }
 function nearestCam() {   // fly to the camera closest to the middle of the screen and open it
   if (!CAMS || !CAMS.length) return camStat();
@@ -586,13 +589,40 @@ async function loadAllCams() {
     const o = await r.json(); CAMV = o.v; CAMS = o.pts;
     // addSource('cams') is queued while the style loads, so getSource can be undefined here:
     // don't lose the list - retry until the source exists (same trap as the video overlay build).
-    const drawCams = () => { const s = map.getSource('cams'); if (!s) return false;
-      s.setData(FC(o.pts.map(([lo, la, k], i) => ({ type: 'Feature', properties: { i, k }, geometry: { type: 'Point', coordinates: [lo, la] } })))); return true; };
+    const drawCams = () => camMarks();
     if (!drawCams()) { let n = 0; const iv = setInterval(() => { if (drawCams() || ++n > 120) clearInterval(iv); }, 500); }
     const bad = Object.keys(o.errors);
     console.log(`traffic cams: ${o.pts.length} from ${Object.keys(o.counts).length} sources` + (bad.length ? `; failed: ${bad.join(', ')}` : ''));
     camStat();
   } catch (e) { CAMS = null; camStat('Cameras unavailable: ' + e.message); console.warn('traffic cams unavailable:', e.message); }
+}
+// Which cameras already have a calibration saved in this browser: 2 = adjusted or checked by you (green),
+// 1 = auto calibrate only (blue). Saves carry the camera's map spot (at); older ones only the pole spot, so
+// they match the nearest camera within 80 m.
+var CAMD = new Map();   // var: camStat can run before this line
+function camMarks() {
+  const s = map.getSource('cams'); if (!s || !CAMS) return false;
+  const ix = new Map(CAMS.map(([lo, la], i) => [lo.toFixed(5) + ',' + la.toFixed(5), i]));
+  CAMD = new Map();
+  for (const k of Object.keys(localStorage)) {
+    if (!k.startsWith('twin:')) continue;
+    let o; try { o = JSON.parse(localStorage.getItem(k)); } catch (e) { continue; }
+    if (!o) continue;
+    const vs = o.views && o.views.length ? o.views : [o];
+    if (!vs.some((v) => v && v.cam)) continue;   // only a trim box, no calibration yet
+    const st = o.ok || vs.some((v) => v && v.manual) ? 2 : 1;
+    let i = o.at ? ix.get((+o.at[0]).toFixed(5) + ',' + (+o.at[1]).toFixed(5)) : undefined;
+    if (i === undefined) {
+      const c = o.cam || vs.find((v) => v && v.cam).cam, p = o.at || [c.lon, c.lat];
+      if (!p || !isFinite(p[0])) continue;
+      const kx = Math.cos(p[1] * Math.PI / 180); let bd = (80 / 111320) ** 2;
+      CAMS.forEach(([lo, la], j) => { const d = ((lo - p[0]) * kx) ** 2 + (la - p[1]) ** 2; if (d < bd) { bd = d; i = j; } });
+    }
+    if (i !== undefined) CAMD.set(i, Math.max(st, CAMD.get(i) || 0));
+  }
+  s.setData(FC(CAMS.map(([lo, la, k], i) => ({ type: 'Feature', properties: { i, k, d: CAMD.get(i) || 0 }, geometry: { type: 'Point', coordinates: [lo, la] } }))));
+  camStat();
+  return true;
 }
 async function openCamAt(i) {
   if (typeof tw !== 'undefined' && tw.help && tw.help.mode) return;   // marking a camera's spot: the click is for that
