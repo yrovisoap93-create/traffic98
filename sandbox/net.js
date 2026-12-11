@@ -110,7 +110,8 @@ function buildNet(base, edits = []) {
   }
   // ...or where more lanes come in than go out (a merge: one-way joins, or a road closure turning a bend into one)
   const junctions = new Set(Object.keys(nodes).filter((id) => ins[id].length && (deg[id] > 2 || roads[id] > 2 || ins[id].length > outs[id].length)));
-  smoothLanes(edges, nodes, ins, outs, junctions, new Set(edits.filter((x) => x.op === 'set' && x.key === 'nl').map((x) => x.edge)));
+  const flow = flowKinds(edges, ins, outs, junctions);
+  smoothLanes(edges, nodes, ins, outs, junctions, new Set(edits.filter((x) => x.op === 'set' && x.key === 'nl').map((x) => x.edge)), flow);
 
   // Movement conflicts: every lane end at a junction is a point on a circle around the node. Right-hand traffic:
   // the inbound lane sits just counter-clockwise of the road's direction, the outbound lane just clockwise.
@@ -141,7 +142,7 @@ function buildNet(base, edits = []) {
     s.estimated = false;   // the user set it
     signals[ed.node] = s;
   }
-  return { nodes, edges, list, ins, outs, junctions, deg, arm, signals, closedAt, turnCache: {}, lht, sg };
+  return { nodes, edges, list, ins, outs, junctions, deg, arm, signals, closedAt, turnCache: {}, lht, sg, flow };
 }
 
 // Signal timing is estimated (design 5c): two phases split by approach direction, main road gets 60% of the green.
@@ -189,8 +190,23 @@ function edgeDir(e, atEnd) {
 //  - estimated count, tagged road on either side: take the tagged count (the larger if they differ)
 //  - a piece < DIP_M shorter in lanes than BOTH neighbours: raise it to the smaller neighbour
 // Only plain nodes (one way in, one way on, same direction). User edits are kept as set.
-const DIP_M = 80;
-function smoothLanes(edges, nodes, ins, outs, junctions, fixed) {
+const DIP_M = 80, WEAVE_M = 200, FLOW_ANG = 0.8;   // ~46 deg: exit ramps often leave at 35-40 deg in OSM
+// Flow nodes: a fork or merge of one-way roads only (freeway exits, on-ramps, carriageways splitting / joining), all
+// branches within ~35 deg of straight. They still run as junctions (claims keep merging cars apart) but nobody
+// stops there: the map draws them without a box and the lanes run straight on into the branches.
+function flowKinds(edges, ins, outs, junctions) {
+  const two = (id) => /[fr]$/.test(id) && edges[id.slice(0, -1) + (id.endsWith('f') ? 'r' : 'f')];
+  const turn = (i, o) => { const a = edgeDir(edges[o], false) - edgeDir(edges[i], true) - Math.PI; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); };
+  const k = {};
+  for (const id of junctions) {
+    const I = ins[id], O = outs[id];
+    if (!I.length || !O.length || [...I, ...O].some(two)) continue;
+    if (I.length === 1 && O.length > 1 && O.every((o) => turn(I[0], o) < FLOW_ANG)) k[id] = 'fork';
+    else if (O.length === 1 && I.length > 1 && I.every((i) => turn(i, O[0]) < FLOW_ANG)) k[id] = 'merge';
+  }
+  return k;
+}
+function smoothLanes(edges, nodes, ins, outs, junctions, fixed, flow = {}) {
   const nextOf = (e) => { if (junctions.has(e.to)) return null; const o = outs[e.to].filter((x) => edges[x].to !== e.from); return o.length === 1 ? edges[o[0]] : null; };
   const prevOf = (e) => { if (junctions.has(e.from)) return null; const i = ins[e.from].filter((x) => edges[x].from !== e.to); return i.length === 1 ? edges[i[0]] : null; };
   for (let pass = 0; pass < 3; pass++) {
@@ -204,6 +220,14 @@ function smoothLanes(edges, nodes, ins, outs, junctions, fixed) {
         const tagged = [a, b].filter((x) => x && !x.nlEst).map((x) => x.nl);
         if (tagged.length) want = Math.max(...tagged);
       } else if (na && nb && e.len < DIP_M && e.nl < Math.min(na, nb)) want = Math.min(na, nb);
+      else if (e.len < WEAVE_M && (flow[e.from] === 'merge' || flow[e.to] === 'fork')) {
+        // a short piece from an on-ramp merge to the next exit / lane gain with fewer lanes than come in AND go out: a
+        // weave section mapped as lane drop + re-add. Real roads carry an auxiliary lane through it; the sim forced
+        // every ramp car to zipper in and then cross back out, a jam right where the drawing showed a lane missing
+        const sum = (l) => l.reduce((t, x) => t + (edges[x].nl || 1), 0);
+        const up = flow[e.from] === 'merge' ? sum(ins[e.from]) : na, dn = flow[e.to] === 'fork' ? sum(outs[e.to]) : nb;
+        if (up && dn && e.nl < Math.min(up, dn)) want = Math.min(up, dn);
+      }
       if (want && want !== e.nl) { e.nl = want; e.nlSmoothed = true; changed++; }
     }
     if (!changed) break;
