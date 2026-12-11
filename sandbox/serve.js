@@ -81,6 +81,11 @@ async function osm(bbox, bld) {
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
 const GEO = new Map();
+// Never die on one bad request: a stray error (a Snap helper that quit early, a tab closed mid-download) is logged
+// and the server keeps serving. Before this, one 'write EOF' from snap.py's stdin killed Traffic98 for every window.
+process.on('uncaughtException', (e) => console.error(new Date().toISOString(), 'kept running after:', e && e.stack || e));
+process.on('unhandledRejection', (e) => console.error(new Date().toISOString(), 'kept running after:', e && e.stack || e));
+let snapQ = Promise.resolve();   // Snap runs one at a time: each is a heavy python + model load (RAM/CPU)
 http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
@@ -132,7 +137,7 @@ if (u.pathname === '/lastarea') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end('{"ok":1}');
   }
-  if (fs.existsSync(LAST)) { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return fs.createReadStream(LAST).pipe(res); }
+  if (fs.existsSync(LAST)) { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return fs.createReadStream(LAST).on('error', () => res.destroy()).pipe(res); }
   res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   return res.end('{"error":"no saved area yet"}');
 }
@@ -151,14 +156,15 @@ if (u.pathname === '/sharedcal' && req.method === 'POST') {
 if (u.pathname === '/snap' && req.method === 'POST') {
   const chunks = []; let n = 0;
   for await (const c of req) { n += c.length; if (n > 40e6) { res.writeHead(413); return res.end('too big'); } chunks.push(c); }
-  const out = await new Promise((ok) => {
+  const out = await (snapQ = snapQ.catch(() => {}).then(() => new Promise((ok) => {
     const py = require('child_process').spawn(process.env.PYTHON || 'python', [path.join(ROOT, 'snap.py')], { windowsHide: true });
     let so = '', se = ''; py.stdout.on('data', (d) => (so += d)); py.stderr.on('data', (d) => (se += d));
     const kill = setTimeout(() => py.kill(), 180e3);
     py.on('error', (e) => { clearTimeout(kill); ok(JSON.stringify({ ok: false, error: 'python not found: ' + e.message })); });
     py.on('close', () => { clearTimeout(kill); ok(so.trim() || JSON.stringify({ ok: false, error: (se.trim().split('\n').pop() || 'snap failed') })); });
+    py.stdin.on('error', () => {});   // python quit before reading the frames: 'close' reports its error instead
     py.stdin.end(Buffer.concat(chunks));
-  });
+  })));
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   return res.end(out);
 }
@@ -172,8 +178,8 @@ if (u.pathname === '/osm') {
     const f = path.join(ROOT, path.normalize(decodeURIComponent(u.pathname)).replace(/^([\\/]\.\.)+/, ''));
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('not found'); }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });   // never run yesterday's page
-    fs.createReadStream(f).pipe(res);
-  } catch (e) { res.writeHead(500); res.end(String(e.message || e)); }
+    fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+  } catch (e) { if (res.headersSent) res.destroy(); else { res.writeHead(500); res.end(String(e.message || e)); } }
 }).on('error', (e) => {   // a second copy started by hand: say so and leave, instead of a scary stack trace
   if (e.code === 'EADDRINUSE') { console.log(`Traffic98 is already running: open http://localhost:${PORT}/map.html`); process.exit(0); }
   throw e;
