@@ -655,7 +655,8 @@ function openProps(j) {
   $('pSig').disabled = !ref;
   const t = ref || { cycle: 60, split: 0.6, offset: 0 };
   $('pCycle').value = t.cycle; $('pSplit').value = Math.round(t.split * 100); $('pOff').value = t.offset;
-  $('pEst').textContent = !sg ? '' : sg.estimated ? 'Timing is ESTIMATED from road size. Real timing (from the county) would make results firmer.' : 'Timing set by you.';
+  $('pEst').textContent = !sg ? '' : sg.fromCam ? `Timing READ FROM CAMERA ${sg.fromCam.cam ? '(' + sg.fromCam.cam + ') ' : ''}- ${sg.fromCam.C.toFixed(0)} s cycle, ${sg.g[0].toFixed(0)} s green on the main road, kept in step with the real light. Pressing OK fixes it as your own timing.`
+    : sg.estimated ? 'Timing is ESTIMATED from road size. Real timing (from the county) or a camera watching it would make results firmer.' : 'Timing set by you.';
   const closed = new Set(A.edits.filter((x) => x.op === 'close').map((x) => x.edge));
   $('pApp').innerHTML = A.net0.ins[j].map((ie) => {
     const e = A.net0.edges[ie];
@@ -1263,6 +1264,7 @@ new MutationObserver((ms) => { for (const x of ms) if (!x.target.hidden) request
 </script>
 <script src="twinui.js"></script>
 <script src="camfleet.js"></script>
+<script src="livesignal.js"></script>
 <script src="livedemand.js"></script>
 </body>
 </html>

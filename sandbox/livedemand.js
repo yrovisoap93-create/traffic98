@@ -83,7 +83,12 @@ async function liveSample(s) {
   const counts = new Map(G.list.map((st) => [st.e, { n: 0, sp: [] }])), kx = s.view.W / v.videoWidth;
   let frames = 0, prev = null, prevT = 0;
   const t0 = performance.now();
-  while (performance.now() - t0 < 8000) {
+  // watching a signal's approaches: look longer, so the light timing (livesignal.js) gets whole cycles, not
+  // 8 s snippets that alias. Once that light's timing is found, back to short looks.
+  const apps = typeof sigApproaches === 'function' && SIG.on ? sigApproaches(S.net, S.p, G.list) : [];
+  const long = apps.some((a) => !SIG.fits.has(a.j) || sigNow() - SIG.fits.get(a.j).tFit > 600);
+  const dur = apps.length ? (long ? 30000 : 15000) : 8000;
+  while (performance.now() - t0 < dur) {
     const f0 = performance.now();
     if (v.readyState < 2 || v.paused || !LIVE.on || (s.ptz && (s.ptz.moving || s.ptz.held)) || S !== LIVE.S) break;
     let preds = [];
@@ -105,9 +110,10 @@ async function liveSample(s) {
       for (const c of cur) {
         let ds = null;
         for (const p of prev) if (p.e === c.e) { const d = c.s - p.s; if (d > -1 && d < 45 * dt && (ds === null || Math.abs(d) < Math.abs(ds))) ds = d; }
-        if (ds !== null) counts.get(c.e).sp.push(Math.max(0, ds) / dt);
+        if (ds !== null) { c.v = Math.max(0, ds) / dt; counts.get(c.e).sp.push(c.v); }
       }
     }
+    if (apps.length && prev && t - prevT < 1.5) sigFrame(apps, cur, sigNow(), s.cam.name);
     prev = cur; prevT = t; frames++;
     await new Promise((ok) => setTimeout(ok, Math.max(0, 330 - (performance.now() - f0))));
   }
@@ -239,7 +245,7 @@ function liveShow() {
   const pct = Math.round(LIVE.G * 100);
   el.textContent = !LIVE.obs.size ? '    Live traffic: waiting for a lined-up camera in the simulated area.'
     : `    Live traffic: ${LIVE.obs.size} road stretches watched by camera, ${n ? `${ok} of ${n} matched within 25%` : 'settling'}. ` +
-      `Area traffic ${pct}% of the model's guess` + (LIVE.busy ? ' (sampling a camera...)' : '.');
+      `Area traffic ${pct}% of the model's guess` + (LIVE.busy ? ' (sampling a camera...)' : '.') + sigStatus();
 }
 mapReady.then(() => {
   const add = () => {
@@ -256,5 +262,16 @@ $('liveOn').onchange = () => {
   if (!LIVE.on && S) S.live = null; else if (S) { liveReset(); }
   liveShow();
 };
-setInterval(() => { liveNext(); liveShow(); }, 2000);
+setInterval(() => {
+  liveNext();
+  SIG.on = LIVE.on;
+  if (LIVE.on && S && A) sigTick(S, (j) => A.edits.some((x) => x.op === 'signal' && x.node === j));
+  liveShow();
+}, 2000);
+function sigStatus() {   // lights timed from a camera in this map
+  if (!S || !SIG.fits.size) return SIG.obs.size ? ` Reading ${SIG.obs.size} traffic light${SIG.obs.size > 1 ? 's' : ''} from camera...` : '';
+  let n = 0; for (const j of SIG.fits.keys()) if (S.net.signals[j] && S.net.signals[j].fromCam) n++;
+  const w = [...SIG.obs.keys()].filter((j) => !SIG.fits.has(j)).length;
+  return (n ? ` ${n} traffic light${n > 1 ? 's' : ''} timed from camera.` : '') + (w ? ` Reading ${w} more...` : '');
+}
 window.liveStep = liveStep;
