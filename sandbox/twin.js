@@ -102,7 +102,7 @@ const trackOk = (T, tr) => tr.hits >= T.confirm;
 // ---------- road snapping ----------
 // nearest directed edge within maxD. With a heading, the edge must point within 60 deg of it; without one,
 // pick the direction whose right-hand side the point is on (drive on the right; flip `right` for left-hand countries).
-function snapToRoad(net, x, y, head, maxD = 12, right = true) {
+function snapToRoad(net, x, y, head, maxD = 12, right = !net.lht) {
   let best = null;
   for (const e of net.list) {
     for (let i = 0; i + 1 < e.pts.length; i++) {

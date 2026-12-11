@@ -241,6 +241,7 @@
 <script src="cams.js"></script>
 <script src="static.js"></script>
 <script src="net.js"></script>
+<script>DRIVE_SIDE = localStorage.getItem('t98:side') || 'auto';</script>
 <script src="osm.js"></script>
 <script src="twin.js"></script>
 <script src="autocal.js"></script>
@@ -1199,6 +1200,9 @@ const MENUS = {
     '-',
     ['Color cars by speed', () => { $('colorBy').value = 'speed'; drawLegend(); }, '', false, $('colorBy').value === 'speed'],
     ['Color cars by cause of delay', () => { $('colorBy').value = 'cause'; drawLegend(); }, '', false, $('colorBy').value === 'cause'],
+    '-',
+    ...[['auto', `Drive on: automatic (${A && A.net && A.net.lht ? 'left' : 'right'} here)`], ['left', 'Drive on the left (UK, Japan, Australia...)'], ['right', 'Drive on the right']]
+      .map(([k, t]) => [t, () => { DRIVE_SIDE = k; localStorage.setItem('t98:side', k); if (A && A.base) rebuild(); }, '', false, DRIVE_SIDE === k]),
   ],
   help: () => [
     ['Controls', () => winMsg('Controls', `<b>Map:</b> drag = move, scroll = zoom, right-drag (or Ctrl+drag) = rotate and tilt.<br>

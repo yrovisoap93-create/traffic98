@@ -37,6 +37,35 @@ function nIdm(v, dv, s, v0, T, s0, a, b) {
 //        | {op:'close', edge}  (road closed in that direction)
 //        | {op:'signal', node, off?, cycle?, split?, offset?}  (remove / add / retime a signal; split = main road's
 //          share of the green)
+// Driving side. Everything below is written for right-hand traffic; left-hand countries (UK, Ireland, Japan,
+// Australia...) mirror it: net.sg = -1 flips which side lanes sit on, which turn crosses traffic (and yields / uses the
+// inner lane), the lane ends on the junction circle and fork/merge order. Lane 0 stays the CURB lane either way.
+// Auto from the area's center (rough boxes - border areas can be wrong); DRIVE_SIDE = 'left'/'right' overrides.
+var DRIVE_SIDE = 'auto';
+const LHT_BOX = [   // [w, s, e, n] regions that drive on the left
+  [-10.7, 49.85, 1.8, 60.9],    // UK + Ireland
+  [-2.7, 49.15, -2.0, 49.75],   // Channel Islands
+  [129.7, 30, 146, 45.6], [128.5, 30, 129.7, 34.75], [122.9, 24, 131.5, 30],   // Japan (Korea next door drives right)
+  [112, -44, 154, -10],         // Australia
+  [166, -47.5, 179, -34],       // New Zealand
+  [11.5, -35, 33.1, -15.5],     // South Africa, Namibia, Botswana, Zimbabwe, Zambia, Mozambique south...
+  [68, 6.5, 92.5, 30.4], [73.5, 30.4, 79.5, 35.5],   // India, Pakistan, Bangladesh, Sri Lanka
+  [80, 26.3, 88.3, 30.5],       // Nepal
+  [97.3, 5.6, 105.7, 20.5],     // Thailand
+  [95, -11, 141, 5.5],          // Malaysia, Singapore, Indonesia
+  [113.8, 22.1, 114.5, 22.6],   // Hong Kong
+  [29.5, -11.8, 41.9, 4.6],     // Kenya, Uganda, Tanzania
+];
+function lhtAt(lon, lat) {
+  if (lon >= 120 && lon <= 127 && lat >= 4.5 && lat <= 21.5) return false;   // Philippines (inside the box above)
+  if (lon >= 28.8 && lon <= 30.9 && lat >= -4.5 && lat <= -1) return false;   // Rwanda, Burundi
+  if (lon >= 88.3 && lon <= 97.5 && lat >= 28.3) return false;                               // Tibet (China) above India's box
+  return LHT_BOX.some(([w, s, e, n]) => lon >= w && lon <= e && lat >= s && lat <= n);
+}
+function driveLeft(base) {
+  if (DRIVE_SIDE === 'left' || DRIVE_SIDE === 'right') return DRIVE_SIDE === 'left';
+  return !!(base.proj && lhtAt(base.proj.lon0, base.proj.lat0));
+}
 function buildNet(base, edits = []) {
   const nodes = {};
   for (const id in base.nodes) nodes[id] = { ...base.nodes[id] };
@@ -85,10 +114,10 @@ function buildNet(base, edits = []) {
   // Movement conflicts: every lane end at a junction is a point on a circle around the node. Right-hand traffic:
   // the inbound lane sits just counter-clockwise of the road's direction, the outbound lane just clockwise.
   // Two movements conflict if they leave into the same edge (merge) or their chords cross.
-  const arm = {};
+  const arm = {}, lht = driveLeft(base), sg = lht ? -1 : 1;   // left-hand traffic: mirror image
   for (const id of junctions) {
-    for (const eid of ins[id]) arm[id + '|' + eid] = edgeDir(edges[eid], true) + ARM_D;
-    for (const eid of outs[id]) arm[id + '|' + eid] = edgeDir(edges[eid], false) - ARM_D;
+    for (const eid of ins[id]) arm[id + '|' + eid] = edgeDir(edges[eid], true) + sg * ARM_D;
+    for (const eid of outs[id]) arm[id + '|' + eid] = edgeDir(edges[eid], false) - sg * ARM_D;
   }
 
   // Signals (design 5c): a signal tag snaps to its junction (or the nearest one within 30 m). Timing is estimated:
@@ -111,7 +140,7 @@ function buildNet(base, edits = []) {
     s.estimated = false;   // the user set it
     signals[ed.node] = s;
   }
-  return { nodes, edges, list, ins, outs, junctions, deg, arm, signals, closedAt, turnCache: {} };
+  return { nodes, edges, list, ins, outs, junctions, deg, arm, signals, closedAt, turnCache: {}, lht, sg };
 }
 
 // Signal timing is estimated (design 5c): two phases split by approach direction, main road gets 60% of the green.
@@ -245,7 +274,7 @@ function laneRule(net, i, o) {
   const outs = net.outs[node].filter((x) => net.edges[x].to !== back || net.outs[node].length === 1);
   // fork: in-lane l -> out-lane l - start
   if (outs.length > 1 && outs.every((x) => Math.abs(turnAngle(net, i, x)) < FORK_ANG)) {
-    const h = edgeDir(net.edges[i], true) + Math.PI, ord = outs.slice().sort((a, b) => sideOf(net, node, h, a, true) - sideOf(net, node, h, b, true));
+    const h = edgeDir(net.edges[i], true) + Math.PI, sg = net.sg || 1, ord = outs.slice().sort((a, b) => sg * (sideOf(net, node, h, a, true) - sideOf(net, node, h, b, true)));   // curb side first
     const j = ord.indexOf(o);
     if (j < 0) return [0, Math.min(n, m) - 1, 0];   // U-turn back
     const st = sideBySide(ord.map((x) => nlOf(net, x)), n, mainOf(net, ord, n, (x) => turnAngle(net, i, x)))[j];
@@ -255,7 +284,7 @@ function laneRule(net, i, o) {
   // merge: in-lane l -> out-lane l + start
   const ins = net.ins[node].filter((x) => net.edges[x].from !== net.edges[o].to);
   if (outs.length === 1 && ins.length > 1 && ins.every((x) => net.outs[node].filter((y) => net.edges[y].to !== net.edges[x].from).length === 1)) {
-    const h = edgeDir(net.edges[o], false), ord = ins.slice().sort((a, b) => sideOf(net, node, h, a, false) - sideOf(net, node, h, b, false));
+    const h = edgeDir(net.edges[o], false), sg = net.sg || 1, ord = ins.slice().sort((a, b) => sg * (sideOf(net, node, h, a, false) - sideOf(net, node, h, b, false)));
     const j = ord.indexOf(i);
     if (j >= 0) {
       const st = sideBySide(ord.map((x) => nlOf(net, x)), m, mainOf(net, ord, m, (x) => turnAngle(net, x, o)))[j];
@@ -267,17 +296,19 @@ function laneRule(net, i, o) {
   let thr = null, best = Infinity;
   for (const x of outs) { const a = Math.abs(turnAngle(net, i, x)); if (a < best) { best = a; thr = x; } }
   if (!net.junctions.has(node) || outs.length < 2 || (o === thr && best < 1.22)) return [0, Math.min(n, m) - 1, 0];
-  return turnAngle(net, i, o) > (best < 1.22 ? turnAngle(net, i, thr) : 0) ? [n - 1, n - 1, m - 1 - (n - 1)] : [0, 0, 0];
+  // the turn across oncoming traffic (left here, right in left-hand countries) goes from the inner lane
+  return (net.sg || 1) * (turnAngle(net, i, o) - (best < 1.22 ? turnAngle(net, i, thr) : 0)) > 0 ? [n - 1, n - 1, m - 1 - (n - 1)] : [0, 0, 0];
 }
 // lateral offset (m, + = right of the road's drawn line) of a lane's center, for drawing. Two-way OSM roads are drawn
 // on the center line, so their lanes sit right of it; one-way roads are drawn down the middle.
 const LANE_WIDTH = 3.3;
 function laneOffset(net, eid, lane) {
   const n = nlOf(net, eid), two = /[fr]$/.test(eid) && net.edges[eid.slice(0, -1) + (eid.endsWith('f') ? 'r' : 'f')];
-  return two ? (n - lane - 0.5) * LANE_WIDTH : ((n - 1) / 2 - lane) * LANE_WIDTH;
+  return (net.sg || 1) * (two ? (n - lane - 0.5) * LANE_WIDTH : ((n - 1) / 2 - lane) * LANE_WIDTH);   // left-hand: mirrored
 }
 function laneAt(net, eid, off) {   // inverse of laneOffset: nearest lane to a lateral offset
   const n = nlOf(net, eid), two = /[fr]$/.test(eid) && net.edges[eid.slice(0, -1) + (eid.endsWith('f') ? 'r' : 'f')];
+  off *= net.sg || 1;
   const l = Math.round(two ? n - 0.5 - off / LANE_WIDTH : (n - 1) / 2 - off / LANE_WIDTH);
   return nClamp(l, 0, n - 1);
 }
@@ -455,8 +486,11 @@ function boxClash(net, node, a, b) {
   return movesConflict(net, node, a.inEdge, a.outEdge, b.inEdge, b.outEdge);
 }
 function moveLevel(S, node, i, o, signal) {
-  const left = turnAngle(S.net, i, o) > 0.5 ? 0 : 1;
-  return (signal ? 0 : 10 * (S.net.edges[i].rank || 1)) + left;
+  const net = S.net, e = net.edges[i];
+  const cross = (net.sg || 1) * turnAngle(net, i, o) > 0.5 ? 0 : 1;   // turning across oncoming traffic yields
+  // roundabout: traffic already on the ring has priority over everyone entering (UK / everywhere modern)
+  const ring = !signal && e.ring ? 1000 : 0;
+  return ring + (signal ? 0 : 10 * (e.rank || 1)) + cross;
 }
 // room for a whole car just past the box on that exit? (don't block the box)
 function exitRoom(S, node, outEdge, len, lane = 0) {
@@ -776,6 +810,6 @@ function topBlame(S, k = 5) {
     .map(([why, s]) => ({ why, secs: s, share: S.lost ? s / S.lost : 0 }));
 }
 
-if (typeof module !== 'undefined') module.exports = { NDEF, buildNet, edgePoint, ringBase, fig8Base, FIG8_ROUTE,
+if (typeof module !== 'undefined') module.exports = { NDEF, lhtAt, buildNet, edgePoint, ringBase, fig8Base, FIG8_ROUTE,
   FIG8_NO_BRIDGE, createNetSim, addCar, placeEven, stepNet, netStats, topBlame, nRng, sortEdges, netLeaderOf,
   movesConflict, turnAngle, signalState, edgeDir, laneKey, laneRange, behindInLane, laneOffset, laneAt, LANE_WIDTH };
