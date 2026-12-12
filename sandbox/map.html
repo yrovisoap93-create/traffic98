@@ -115,6 +115,7 @@
       <button id="liveBtn" title="Real incidents, closures, speeds and cameras (Maryland feeds)">Live data</button>
     </div>
     <div class="row"><label for="vph" title="Share of a typical weekday rush hour. Each road gets traffic for its size: lanes x what a lane of that kind of road carries.">Traffic</label><input id="vph" type="range" min="5" max="100" step="5" value="30"><output id="vphO"></output></div>
+    <div class="row" title="Rush-hour direction: from 6 to 10 am traffic heads toward the nearest big city's downtown, from 3 to 7 pm away from it (full strength 7-9 am and 4-6 pm). Now = this device's clock. Pick an hour to start the sim's own clock there; it then runs with the sim."><label for="todSel">Time of day</label><select id="todSel"></select><output id="todO" style="white-space: normal"></output></div>
     <fieldset>
       <legend>View</legend>
       <div class="checks">
@@ -243,6 +244,7 @@
 <script src="net.js"></script>
 <script>DRIVE_SIDE = localStorage.getItem('t98:side') || 'auto';</script>
 <script src="osm.js"></script>
+<script src="tod.js"></script>
 <script src="twin.js"></script>
 <script src="autocal.js"></script>
 <script src="linecal.js"></script>
@@ -980,6 +982,7 @@ function frame(now) {
       // time budget: a big busy map can't always keep up with the speed setting. Then run as fast as it can and
       // say so (status bar), instead of freezing the page trying to catch up
       const t0 = performance.now(); let i = 0;
+      todTick();
       for (; i < n && performance.now() - t0 < 30; i++) { spawnTick(S, S.vph, S.maxCars, INSIDE); stepNet(S); if (window.twinStep) twinStep(); if (window.liveStep) liveStep(); if (i % 5 === 0) sampleRoads(); }
       if (i < n) S.carry = 0;   // fell behind: drop the backlog
       S.rate = 0.9 * (S.rate ?? simSpeed) + 0.1 * (dtw > 0 ? (i * S.p.dt) / dtw : simSpeed);
@@ -999,6 +1002,29 @@ $('reset').onclick = () => reset();
 const trafficVph = () => Math.round((+$('vph').value / 100) * (A ? A.demand : 3000) / (1 - INSIDE));
 const vphOut = () => { const v = trafficVph(); $('vphO').textContent = `${$('vph').value}% rush (${v.toLocaleString()}/h)`; if (S) S.vph = v; };
 $('vph').oninput = vphOut; vphOut();
+// time of day -> rush-hour direction (tod.js). Fixed hour = the sim's own clock, starting there and running with S.t
+{
+  const sel = $('todSel'), fmt = (h) => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
+  sel.innerHTML = '<option value="now">Now</option>' + Array.from({ length: 24 }, (_, h) => `<option value="${h}">${fmt(h)}</option>`).join('') + '<option value="off">Off (no rush direction)</option>';
+  sel.onchange = () => { if (S) S.todT0 = S.t; todTick(true); };
+}
+function todHour() {
+  const v = $('todSel').value;
+  if (v === 'off') return null;
+  if (v === 'now') { const d = new Date(); return d.getHours() + d.getMinutes() / 60; }
+  return (+v + ((S ? S.t - (S.todT0 || 0) : 0) / 3600)) % 24;
+}
+let todShown = '';
+function todTick(force) {
+  if (!S || !A) return;
+  if (A.todFor !== A.name) { A.todFor = A.name; A.city = cityNear(A.proj.lon0, A.proj.lat0); }
+  const h = todHour(), b = h === null || !A.city ? 0 : rushAt(h);
+  if (A.city) todSet(S, b, (A.city.lon - A.proj.lon0) * A.proj.kx, (A.city.lat - A.proj.lat0) * A.proj.ky);
+  else S.tod = null;
+  const hh = h === null ? '' : `${Math.floor(h) % 12 || 12}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'} - `;
+  const txt = h === null ? 'off' : hh + rushLabel(b, A.city);
+  if (force || txt !== todShown) { todShown = txt; $('todO').textContent = txt; }
+}
 $('colorBy').onchange = drawLegend; drawLegend();
 $('vAerial').onchange = () => { for (const l of ['world', 'aerial']) map.setLayoutProperty(l, 'visibility', $('vAerial').checked ? 'visible' : 'none'); };
 $('vCams').onchange = () => { for (const l of ['camClu', 'camCluN', 'camPt']) map.setLayoutProperty(l, 'visibility', $('vCams').checked ? 'visible' : 'none'); camStat(); };
