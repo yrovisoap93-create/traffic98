@@ -80,3 +80,32 @@ traffic as along-road anchor).
 - Traffic vanishing point vs true horizon (vpcheck.py, 13 daylight Arlington cams whose view still matches the hand-cal still): |hz| median 4.2 deg, only 38% within 2 deg. Not good enough to pin pitch.
 - dayclips.py: 40 s daylight clips + same-view check (14/33 Arlington hand cams still match their calibration still).
 - Conclusion: revisits are solved (0.00 deg drift); new views still need a person (or a known preset) - automatic first aim needs a new signal (e.g. heading prior from the listed road + direction of travel), not more tuning.
+
+## 2026-12-16 - road heading prior + seamless placement (sandbox/campose.js, posetest.js)
+- The new signal the 12-14 conclusion asked for: camPriors() lists the headings along the roads at the camera's listed spot, both ways, the road its name lists first (route numbers and abbreviations folded: "I-395 / MM 8.7 / NB" -> 395, "Army Navy Dr at South Eads St" -> army navy, eads), each looked ~80 m ahead along connected road pieces so a curve gives the heading the camera sees. camClass() picks freeway (h 19, pitch 17, fov 65) or street (h 10, pitch 22, fov 75) from the median of Justin's hand-set views.
+- posetest.js (gate): 139 hand-set views on 128 cams in shared-calib.json (143 across its git history); 34 sit inside the bundled OSM areas. Hand heading within 30 deg: first 21%, first two 50%, first four 65%, any 68%. The misses look across a junction, not along a road. NB/SB/EB/WB in the name does not say which way along the road the camera looks (checked: no better than a coin), so both directions are kept.
+- On the PC: `node posetest.js` also scores every area serve.js has cached (data/osmcache); `--fetch` with serve.js running fetches the rest. Some hand views are stale (PTZ moved since, see dayclips: 14/33 Arlington still matched), so the all-views number is a floor.
+- Use: (1) an uncalibrated camera is drawn at once at the top prior, dimmed 55%, never saved, no s.camP (twin, live counts, PTZ watch ignore it; s.estP). (2) The paint match searches +-20 deg around the top 4 road headings first (aimGuided); >= 45% fit is taken, else the old blind full circle; a guided fit >= 25% stays as the better rough placement. (3) Every machine aim glides 0.7 s (ease in-out; position/height/tilt/roll linear, yaw the short way, zoom geometric) by moving the canvas source in place; new pictures fade in. Hand edits still follow at once.
+- Not measured here (no browser / aerial access in that session): how often the guided paint search lands >= 45% on new cams vs the blind one. Next bench: fovbench with p0 from camPriorPose instead of truth position + blind yaw.
+
+## 2026-12-16 (night) - Justin's first night test of the auto-placement branch
+- Seen: good views knocked off at dark, pictures vanishing, "moved" whenever a car passes, first aims failing, slow.
+- Cause 1 (old, made visible tonight): the move check correlated the WHOLE edge thumbnail, and the frame-to-frame "jump" test used the same; one car's headlights (big bright blobs, strongest edges in the frame) sank it. A "jump" took the picture off the map (hideHeld) and started a paint re-aim on a night frame, saved as the view in use. Fix (linecal.js moveCheck/thumbCompare): edges capped at their 90th percentile + 4x3 tile vote: a move needs >= 70% of tiles with detail displaced or lost (or 60% agreeing on one shift). movebench.js (real feed frames, synthetic headlights): night false alarms 17-22/24 -> 1-2/24; pans/zooms still 24/24 day and night. linecaltest has a night case (old detector: 6/6 false alarms; new 0-1/6).
+- Cause 2: night itself. calref night pictures are as bright as day (mean 76-165, lit highways), so darkness is judged by the sun (sunAlt < -4, as the reference bank already did) or a black frame (mean < 45). At night: no frame-to-frame move counted, no paint re-aim, no machine aim saved; a saved view that matches still comes back; the held picture stays on the map dimmed. First aims at night try the road directions only and show the result dimmed, unsaved; background cameras retry by day.
+- Cause 3 (this branch): road estimates competed with lined-up cameras: the window's estimate footprint could hide fleet cameras under it, and estimates took live video slots. Now lined-up cameras win both.
+- Load: with no hand view, a machine aim made at night is not used over one made by day.
+- Speed: the blind circle after a failed road-guided search runs one mast height (10 m street / 15 m freeway) instead of two.
+
+## Looking at the aims on real pictures (2026-12-16, no browser available in the cloud session)
+`overlay.js` + `overlay.py` draw the road map through a camera pose onto the saved reference pictures (data/calref);
+`osmaim.js` + `aimdraw.py` re-run the guided aim (road headings +-20 deg, mast locked) against lane lines drawn from
+the road map (the aerial photo host is blocked in the cloud session) and put picture | saved aim | new aim side by side.
+Only 11 of the 61 reference pictures have road data in the bundled areas (I-66 near Rosslyn, Lee Hwy, Glebe Rd).
+- Several saved machine aims are plainly off on their own picture (I-66 MM 74.3 WB day, MM 74.6 EB).
+- The guided aim's zoom search (x3) ran to the 115 deg cap on every picture: the paint score always prefers a wider
+  view. x1.6 (CAMPOSE.ZOOM) gave 94 and 78 deg on the two freeway pictures and lined the lanes up by eye.
+- Road-map lane lines are good enough on freeways (direction and curve right) and poor at street intersections
+  (OSM centre lines and lane counts are too rough there). Used only when the aerial photo fails or shows < 300 points.
+- I-66 MM 74.9 WB: the new search is worse than the saved aim (still runs to the zoom cap). Not solved.
+- VDOT freeway pictures carry a compass letter bottom-left (E, SE, ...). It agreed with only 2 of 10 hand-set
+  views within 45 deg, so it is not used (it may be the preset's label, not where the camera points now).
