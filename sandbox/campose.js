@@ -11,6 +11,7 @@
 //   camPriors(cam, net, g, W)   -> [{ yaw, brg, score, road, named }]   best first, distinct (>= 20 deg apart)
 //   camPriorPose(cam, net, g, W, H, i) -> camera pose { x, y, h, yaw, pitch, f, roll } from prior i, or null
 //   camClass(cam, net, g)       -> 'freeway' | 'street'   (sets the height / tilt / zoom defaults)
+//   camHeight(cam, d)           -> starting height: d.h, or by road type when CAMPOSE.ROADH is on
 //
 // cam: { name, lon, lat }. net: the sim network (net.list edges: pts in local meters, name, ref, cls, rank).
 // g: the camera's listed spot in the same local meters { x, y }. Pure: no DOM, loads in node for posetest.js.
@@ -28,7 +29,18 @@ const CAMPOSE = {
   // starting height / tilt / horizontal view from Justin's hand-set views (shared-calib.json, 146 views, median):
   // freeway cams sit higher and look flatter; street cams are on signal poles
   DEF: { freeway: { h: 19, pitch: 17, fov: 65 }, street: { h: 10, pitch: 22, fov: 75 } },
+  // Height by road type (test, off unless the app turns it on; Justin, Dec 17): his hand views put interstate cameras
+  // (I-95, I-495...) about 21 m up and every other camera, other mile-marker roads included, about 10 m up
+  // (calbench benchhwy.js, leave-one-camera-out: highways 131 -> 88 px, all 39 pole-mark views 108 -> 90).
+  // Only the starting height changes; tilt and zoom stay the road kind's.
+  ROADH: false,
+  HROAD: { interstate: 21, other: 10 },
 };
+// starting height for a camera: the road kind's, or by road type when CAMPOSE.ROADH is on
+function camHeight(cam, d) {
+  if (!CAMPOSE.ROADH) return d.h;
+  return /^\s*I-?\s*\d/i.test((cam && cam.name) || '') ? CAMPOSE.HROAD.interstate : CAMPOSE.HROAD.other;
+}
 const CP_ABBR = { st: 'street', rd: 'road', dr: 'drive', ave: 'avenue', av: 'avenue', blvd: 'boulevard', hwy: 'highway', pkwy: 'parkway',
   ln: 'lane', ct: 'court', pl: 'place', cir: 'circle', fwy: 'freeway', expy: 'expressway', tpke: 'turnpike', n: 'north', s: 'south', e: 'east', w: 'west', mt: 'mount', ft: 'fort' };
 const CP_STOP = new Set(['at', 'and', 'of', 'the', 'north', 'south', 'east', 'west', 'street', 'road', 'drive', 'avenue', 'boulevard', 'highway',
@@ -127,7 +139,7 @@ function camPriorPose(cam, net, g, W, H, i = 0, list = null) {
   const L = list || camPriors(cam, net, g), c = L[i];
   if (!c) return null;
   const d = CAMPOSE.DEF[camClass(cam, net, g)], D = Math.PI / 180;
-  return { x: g.x, y: g.y, h: d.h, yaw: c.yaw, pitch: d.pitch * D, roll: 0, f: W / 2 / Math.tan((d.fov / 2) * D) };
+  return { x: g.x, y: g.y, h: camHeight(cam, d), yaw: c.yaw, pitch: d.pitch * D, roll: 0, f: W / 2 / Math.tan((d.fov / 2) * D) };
 }
 
 // Lane lines drawn from the road map: points every 0.5 m along each lane boundary of every road within R of g, in the
@@ -154,4 +166,4 @@ function cpLaneLines(net, g, R = 150) {
   }
   return pts;
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { CAMPOSE, camPriors, camPriorPose, camClass, cpNameParts, cpWords, cpLaneLines };
+if (typeof module !== 'undefined' && module.exports) module.exports = { CAMPOSE, camPriors, camPriorPose, camClass, camHeight, cpNameParts, cpWords, cpLaneLines };

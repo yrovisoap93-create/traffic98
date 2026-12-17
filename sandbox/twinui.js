@@ -84,7 +84,8 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
   <div class="btns" style="margin-top:4px"><button id="twPointBtn" title="Wrong way? Click this, then click the map where the middle of the picture looks. The picture turns and tilts there and is kept as your own view; Edit > Adjust view... only for fine-tuning after.">Point where it looks...</button></div>
   <div style="margin-top:4px" title="Test setting, off unless ticked. On: a camera with no hand view shows four small copies of its picture, each with the roads drawn for one of the four directions its roads suggest. Click the one that lines up; it is kept as your own view (only the direction is set - Point where it looks... nudges it). With this on, a new camera skips the automatic paint search."><input type="checkbox" id="twPickOn"><label for="twPickOn">Pick-a-direction panel (test)</label></div>
   <div style="margin-top:4px" title="Test setting, off unless ticked. On: a camera marked PTZ (it swings between views) is left to you. It gets no pick-a-direction panel and is not placed or re-aimed by itself; when it swings back to a view you saved, that view comes back. 54 cameras start marked (from your hand views); Edit > Adjust view... has the tick to mark or unmark one."><input type="checkbox" id="twPtzOn"><label for="twPtzOn">PTZ marks (test)</label></div>
-  <div style="margin-top:4px" title="Test setting, off unless ticked. PC only. On: after you pick a direction for an intersection camera, Snap runs by itself (the faster kind, without the zoom tries) and its answer is kept only when it locks on. Highway cameras and PTZ-marked cameras are skipped: on your hand views Snap halved the miss at intersections but made highways worse. If the aim changes while it runs, its answer is dropped. Undo snap in Adjust view... goes back."><input type="checkbox" id="twAutoSnapOn"><label for="twAutoSnapOn">Auto Snap at intersections (test)</label></div>
+  <div style="margin-top:4px" title="Test setting, off unless ticked. PC only. On: after you pick a direction for an intersection camera, Snap runs by itself (the faster kind, without the zoom tries) and its answer is kept only when it locks on. Highway cameras are skipped unless Height by road type is also on, and PTZ-marked cameras always are: on your hand views Snap halved the miss at intersections but did not help highways from the old 19 m starting height. If the aim changes while it runs, its answer is dropped. Undo snap in Adjust view... goes back."><input type="checkbox" id="twAutoSnapOn"><label for="twAutoSnapOn">Auto Snap at intersections (test)</label></div>
+  <div style="margin-top:4px" title="Test setting, off unless ticked. On: a camera's first guess takes its height from the road name. Interstate cameras (I-95, I-495...) start about 21 m up, every other camera about 10 m up; today every mile-marker camera starts at 19 m. Only the first guess changes: saved views and your own tools are untouched. With Auto Snap also on, highway cameras get Auto Snap after a pick too (from this height it helps there: 28% of highway views within 40 px, up from 11%)."><input type="checkbox" id="twRoadHOn"><label for="twRoadHOn">Height by road type (test)</label></div>
   <div id="twPick" hidden style="margin-top:4px">
     <p class="note" id="twPickMsg">Which one lines up with the picture? Click it. Hover to see its direction on the map.</p>
     <div id="twPickGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:4px"></div>
@@ -363,7 +364,7 @@ function setEstimate(p, W, H, s = tw, yawOnly = false) {
   // at Sideburn Rd, RT-617 at Alban Rd, Boudinot Dr, US-29 at West Ox Rd), 2026-12-16.
   if (yawOnly && s.cam && typeof CAMPOSE !== 'undefined' && typeof camClass === 'function' && A && A.net) {
     const d = CAMPOSE.DEF[camClass(s.cam, A.net, toXYp(s.cam.lon, s.cam.lat))], R = Math.PI / 180;
-    if (d) p = { ...p, h: d.h, pitch: d.pitch * R, f: W / 2 / Math.tan((d.fov / 2) * R) };
+    if (d) p = { ...p, h: typeof camHeight === 'function' ? camHeight(s.cam, d) : d.h, pitch: d.pitch * R, f: W / 2 / Math.tan((d.fov / 2) * R) };
   }
   const Hi = camHi(p, W, H), Hm = twInv(Hi);
   if (!Hm) return false;
@@ -1494,6 +1495,12 @@ function ptzMarkSync() { $('twPtzMarkL').hidden = !ptzMarksOn() || !tw.cam; if (
 const autoSnapOn = () => !window.T98_STATIC && localStorage.getItem('twin:autoSnap') === '1';
 $('twAutoSnapOn').checked = autoSnapOn();
 $('twAutoSnapOn').onchange = () => localStorage.setItem('twin:autoSnap', $('twAutoSnapOn').checked ? '1' : '0');
+// Height by road type test (Justin, Dec 17; off by default): campose.js CAMPOSE.ROADH. With it on, Auto Snap runs on
+// highway cameras too (Soap Snap bench from that height: highways within 40 px 11% -> 28%, median unchanged at 88 px).
+const roadHOn = () => localStorage.getItem('twin:roadHeight') === '1';
+if (typeof CAMPOSE !== 'undefined') CAMPOSE.ROADH = roadHOn();
+$('twRoadHOn').checked = roadHOn();
+$('twRoadHOn').onchange = () => { localStorage.setItem('twin:roadHeight', $('twRoadHOn').checked ? '1' : '0'); if (typeof CAMPOSE !== 'undefined') CAMPOSE.ROADH = $('twRoadHOn').checked; };
 function snapKind(c, g) {   // the Snap bench's split (benchhand.js group()): 'ptz' | 'hwy' | 'int'
   if (!c || !c.name || ptzMarked(c.name)) return 'ptz';
   if (/\bMM\b/i.test(c.name)) return 'hwy';
@@ -1602,7 +1609,7 @@ function pickUse(i) {   // set the picked direction and keep it as a hand view -
   if (!c || c !== tw.cam || !L || !A || !V.videoWidth) return pickClose();
   const W = V.videoWidth, H = V.videoHeight, p = camPriorPose(c, A.net, PK.g, W, H, i, L);
   if (!p) return pickClose();
-  const snapAfter = autoSnapOn() && snapKind(c, PK.g) === 'int';
+  const sk = autoSnapOn() ? snapKind(c, PK.g) : 'ptz', snapAfter = sk === 'int' || (sk === 'hwy' && roadHOn());
   cancelAuto(); pointOpen(false);
   const fr = grabFrame();
   if (tw.ptz.held) holdView(false, tw);
