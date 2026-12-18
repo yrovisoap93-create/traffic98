@@ -3,7 +3,9 @@
 // actMap) correlates best with the map's travel lanes as that aim would see them. Scored against his hand views that
 // still match today's picture (median px at 320x240, ground 15-120 m), PTZ-marked cameras apart.
 // Usage: NODE_PATH=... node benchactivity.js [camera name] [--all]
-const R2 = require('module').createRequire(__dirname + '/x.js'); process.chdir(__dirname);
+const R2m = require('module').createRequire(__dirname + '/x.js'); process.chdir(__dirname);
+// picture readers are only used by benchhand.js's own run, so a PC without them (Soap) can still run this bench
+const R2 = (n) => { try { return R2m(n); } catch (e) { if (n === 'jpeg-js' || n === 'pngjs') return { PNG: null, decode: null }; throw e; } };
 const fs = require('fs');
 const src = fs.readFileSync('benchhand.js', 'utf8'), cut = src.indexOf('// ---------- run ----------');
 const m = { exports: {} };
