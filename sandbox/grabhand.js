@@ -5,6 +5,10 @@
 //   node grabhand.js --only "I-66"   just the cameras whose name contains this
 //   node grabhand.js --clip     also save a few seconds of each camera's live video (data/handbench/clips/*.ts), so
 //                               the bench can follow moving cars: which way the road runs and which side drives away
+//   node grabhand.js --long 60 [--marked]   a longer watch: record each camera's live video for 60 s (new pieces of
+//                               the stream as they come), 12 cameras at a time, saved as data/handbench/clips/*_60s.ts;
+//                               --marked: only cameras with a pole mark (the ones the alignment benches score). For
+//                               benchlights.js (Dec 18): does a longer watch, or a night watch, aim better from traffic?
 // Writes data/handbench/<camera>__<time>_<day|night>.<jpg|png> and data/handbench/osm/<camera>.json (roads only,
 // trimmed to +-450 m), plus data/handbench/index.json. Reads data/shared-calib.json and data/camcache.json.
 // Pictures are public VDOT stills; nothing is sent anywhere. Skips a camera it already grabbed in the last 2 hours.
@@ -61,10 +65,56 @@ async function roads(c) {   // roads around the camera through serve.js (its Ove
   return { bbox, osm: { ...j, elements: [...nodes, ...ways] } };
 }
 
+async function clipLong(c, secs) {   // follow the live stream for secs seconds, keeping every new piece once
+  let u = c.v, pl = await getText(u);
+  if (/#EXT-X-STREAM-INF/.test(pl)) { const v = pl.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#')); if (!v) return null; u = new URL(v, u).href; pl = await getText(u); }
+  const seen = new Set(), parts = [], t0 = Date.now();
+  for (let first = true; ; first = false) {
+    const segs = pl.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+    for (const sg of first ? segs.slice(-2) : segs) {
+      const su = new URL(sg, u).href; if (seen.has(su)) continue; seen.add(su);
+      try { const r = await fetch(su, { headers: { 'User-Agent': 'traffic98/0.1 (personal hobby traffic simulator)' }, signal: AbortSignal.timeout(30e3) }); if (r.ok) parts.push(Buffer.from(await r.arrayBuffer())); } catch (e) { /* skip a piece */ }
+    }
+    if (Date.now() - t0 > secs * 1000) break;
+    await sleep(3000);
+    try { pl = await getText(u); } catch (e) { break; }
+  }
+  const b = Buffer.concat(parts); return b.length > 20000 ? b : null;
+}
+async function longPass(slot) {
+  const secs = +opt('--long') || 60, marked = new Set();
+  if (flag('--marked')) for (const l of fs.readFileSync(path.join(OUT, 'pole-marks.txt'), 'utf8').split('\n')) { const q = l.match(/^(.*?)\s+pole -?[\d.]+, -?[\d.]+/); if (q && !l.startsWith('#')) marked.add(q[1]); }
+  const jobs = [], miss = []; let got = 0;
+  for (const [name] of hand) {
+    if (flag('--marked') && !marked.has(name)) continue;
+    let c = byName.get(norm(name)); const at = shared[name].at;
+    if (!c && at) { let bd = 40; for (const q of list) { const dm = Math.hypot((q.lo - at[0]) * 86700, (q.la - at[1]) * 111200); if (dm < bd && q.v) { bd = dm; c = q; } } }
+    if (!c || !c.v || !/^https?:/.test(c.v)) { miss.push(name + ' (no live video listed)'); continue; }
+    const e = index[name] || (index[name] = { id: c.id, lat: c.la, lon: c.lo, files: [] }), cl = e.clips || (e.clips = []);
+    if (cl.some((x) => x.s >= secs && Date.now() - x.t < 2 * 3600e3)) continue;   // already have a long one from the last 2 hours
+    jobs.push({ name, c, cl });
+  }
+  console.log(`Recording ${secs} s of live video from ${jobs.length} cameras, 12 at a time (about ${Math.ceil(jobs.length / 12) * (secs + 15)} s)...`);
+  let k = 0;
+  await Promise.all(Array.from({ length: 12 }, async () => {
+    while (k < jobs.length) {
+      const j = jobs[k++];
+      try {
+        const b = await clipLong(j.c, secs);
+        if (b) { const t = Date.now(), f = `clips/${key(j.name)}__${t}_${slot}_${secs}s.ts`; fs.mkdirSync(path.join(OUT, 'clips'), { recursive: true }); fs.writeFileSync(path.join(OUT, f), b); j.cl.push({ f, t, slot, s: secs }); got++; console.log('video   ', j.name); }
+        else miss.push(j.name + ' (video did not load)');
+      } catch (err) { miss.push(j.name + ' (video: ' + err.message + ')'); }
+    }
+  }));
+  fs.writeFileSync(idxF, JSON.stringify(index, null, 1));
+  console.log(`\n${got} long clips saved (${slot}).` + (miss.length ? `\nMissed ${miss.length}:\n  ` + miss.join('\n  ') : ''));
+}
+
 (async () => {
   // time of day by this computer's clock (Justin's, Eastern): dawn 6-9, day 9-16, dusk 16-18, night otherwise. --slot x overrides.
   const hour = new Date().getHours(), si = process.argv.indexOf('--slot');
   const slot = si > 0 ? process.argv[si + 1] : hour >= 6 && hour < 9 ? 'dawn' : hour >= 9 && hour < 16 ? 'day' : hour >= 16 && hour < 18 ? 'dusk' : 'night';
+  if (opt('--long')) return longPass(slot);
   let got = 0, clips = 0, miss = [];
   for (const [name] of hand) {
     let c = byName.get(norm(name));

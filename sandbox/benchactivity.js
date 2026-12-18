@@ -55,6 +55,8 @@ function fit(p0, AP, RR, o = {}) {
   }
   const x = best.x; return { p: { ...p0, yaw: x[0], pitch: x[1], f: Math.exp(x[2]), h: x[3] }, s: -best.f };
 }
+module.exports = { prepAct, score, fit, pixErr, marks, verdict, PTZ, C };   // benchlights.js uses these
+if (require.main === module) {
 const rows = []; let row = 0; const only = argv.find((a) => !a.startsWith('-'));
 for (const name of Object.keys(shared)) {
   const c = shared[name], hv = handViews(c); if (!hv.length) continue;
@@ -93,3 +95,4 @@ function report(label, s) {
 }
 const np = rows.filter((r) => !r.ptz);
 report('not PTZ', np); report('not PTZ, int', np.filter((r) => r.grp === 'int')); report('not PTZ, hwy', np.filter((r) => r.grp === 'hwy')); report('PTZ', rows.filter((r) => r.ptz));
+}

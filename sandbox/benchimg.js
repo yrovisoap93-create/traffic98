@@ -8,10 +8,17 @@
 const { execFileSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const MR = require('./motionread.js');
 const W = 320, H = 240;
-function actMap(rel, o = {}) {
-  const fps = o.fps || 15, cf = path.join(os.tmpdir(), 't98act_' + rel.replace(/\W/g, '_') + '.json');
+function ffmpegBin() {   // ffmpeg on PATH, or the copy Hermes keeps on Justin's PC (local-work/trainset/build.py uses it too)
+  if (process.env.FFMPEG) return process.env.FFMPEG;
+  const hd = path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'tools');
+  try { for (const d of fs.readdirSync(hd)) if (/^ffmpeg-/.test(d)) { const f = path.join(hd, d, 'bin', 'ffmpeg.exe'); if (fs.existsSync(f)) return f; } } catch (e) { /* not there */ }
+  return 'ffmpeg';
+}
+function actMap(rel, o = {}) {   // rel: under data/handbench, or an absolute path. o.maxSec: only the clip's first seconds
+  const fps = o.fps || 15, cf = path.join(os.tmpdir(), 't98act_' + rel.replace(/\W/g, '_') + (o.maxSec ? '_' + o.maxSec + 's' : '') + '.json');
   if (fs.existsSync(cf)) return JSON.parse(fs.readFileSync(cf));
-  const raw = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', path.join(__dirname, 'data', 'handbench', rel), '-vf', `fps=${fps},scale=${W}:${H}`, '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 28 });
+  const inp = path.isAbsolute(rel) ? rel : path.join(__dirname, 'data', 'handbench', rel);
+  const raw = execFileSync(ffmpegBin(), ['-loglevel', 'error', '-i', inp, ...(o.maxSec ? ['-t', String(o.maxSec)] : []), '-vf', `fps=${fps},scale=${W}:${H}`, '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 30 });
   const n = Math.floor(raw.length / (W * H)), F = [];
   for (let i = 0; i < n; i++) F.push(raw.subarray(i * W * H, (i + 1) * W * H));
   const bg = new Uint8Array(W * H), col = new Uint8Array(n), A = new Float32Array(W * H), D = new Float32Array(W * H);

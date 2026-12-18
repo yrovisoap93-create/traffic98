@@ -84,7 +84,7 @@ document.querySelector('#cam .window-body').insertAdjacentHTML('beforeend', `
   <div class="btns" style="margin-top:4px"><button id="twPointBtn" title="Wrong way? Click this, then click the map where the middle of the picture looks. The picture turns and tilts there and is kept as your own view; Edit > Adjust view... only for fine-tuning after.">Point where it looks...</button></div>
   <div style="margin-top:4px" title="Test setting, off unless ticked. On: a camera with no hand view shows four small copies of its picture, each with the roads drawn for one of the four directions its roads suggest. Click the one that lines up; it is kept as your own view (only the direction is set - Point where it looks... nudges it). With this on, a new camera skips the automatic paint search."><input type="checkbox" id="twPickOn"><label for="twPickOn">Pick-a-direction panel (test)</label></div>
   <div style="margin-top:4px" title="Test setting, off unless ticked. On: a camera marked PTZ (it swings between views) is left to you. It gets no pick-a-direction panel and is not placed or re-aimed by itself; when it swings back to a view you saved, that view comes back. 54 cameras start marked (from your hand views); Edit > Adjust view... has the tick to mark or unmark one."><input type="checkbox" id="twPtzOn"><label for="twPtzOn">PTZ marks (test)</label></div>
-  <div style="margin-top:4px" title="Test setting, off unless ticked. PC only. On: after you pick a direction for an intersection camera, Snap runs by itself (the faster kind, without the zoom tries) and its answer is kept only when it locks on. Highway cameras are skipped unless Height by road type is also on, and PTZ-marked cameras always are: on your hand views Snap halved the miss at intersections but did not help highways from the old 19 m starting height. If the aim changes while it runs, its answer is dropped. Undo snap in Adjust view... goes back."><input type="checkbox" id="twAutoSnapOn"><label for="twAutoSnapOn">Auto Snap at intersections (test)</label></div>
+  <div style="margin-top:4px" title="Test setting, off unless ticked. PC only. On: after you pick a direction for an intersection camera, Snap runs by itself (not at night: it rarely locks on in the dark) (the faster kind, without the zoom tries) and its answer is kept only when it locks on. Highway cameras are skipped unless Height by road type is also on, and PTZ-marked cameras always are: on your hand views Snap halved the miss at intersections but did not help highways from the old 19 m starting height. If the aim changes while it runs, its answer is dropped. Undo snap in Adjust view... goes back."><input type="checkbox" id="twAutoSnapOn"><label for="twAutoSnapOn">Auto Snap at intersections (test)</label></div>
   <div style="margin-top:4px" title="Test setting, off unless ticked. On: a camera's first guess takes its height from the road name. Interstate cameras (I-95, I-495...) start about 21 m up, every other camera about 10 m up; today every mile-marker camera starts at 19 m. Only the first guess changes: saved views and your own tools are untouched. With Auto Snap also on, highway cameras get Auto Snap after a pick too (from this height it helps there: 28% of highway views within 40 px, up from 11%)."><input type="checkbox" id="twRoadHOn"><label for="twRoadHOn">Height by road type (test)</label></div>
   <div id="twPick" hidden style="margin-top:4px">
     <p class="note" id="twPickMsg">Which one lines up with the picture? Click it. Hover to see its direction on the map.</p>
@@ -1609,9 +1609,13 @@ function pickUse(i) {   // set the picked direction and keep it as a hand view -
   if (!c || c !== tw.cam || !L || !A || !V.videoWidth) return pickClose();
   const W = V.videoWidth, H = V.videoHeight, p = camPriorPose(c, A.net, PK.g, W, H, i, L);
   if (!p) return pickClose();
-  const sk = autoSnapOn() ? snapKind(c, PK.g) : 'ptz', snapAfter = sk === 'int' || (sk === 'hwy' && roadHOn());
+  const sk = autoSnapOn() ? snapKind(c, PK.g) : 'ptz', snapWant = sk === 'int' || (sk === 'hwy' && roadHOn());
   cancelAuto(); pointOpen(false);
   const fr = grabFrame();
+  // Night skip (Justin, Dec 18): Snap matches the video to a daytime aerial photo, and at night it almost never locks
+  // (I-495 MM 55.6: 8 matching points, 20 needed). Dark = sun below -4 deg or a black frame, as the rest of the app.
+  // Only the automatic run is skipped; the Snap button still works by hand.
+  const snapDark = snapWant && lowLight(c, fr), snapAfter = snapWant && !snapDark;
   if (tw.ptz.held) holdView(false, tw);
   tw.pairs = []; tw.pins = []; tw.autoP = p; tw.views = []; tw.vi = -1; tw.ptz = newPtz(); tw.alts = null;   // only shown with no hand view: machine views go
   setCamModel(p, W, H);
@@ -1619,7 +1623,8 @@ function pickUse(i) {   // set the picked direction and keep it as a hand view -
   if (fr) pinView(thumbOf(fr.rgba, fr.W, fr.H, fr.top));
   pickClose();
   if (tw.adj) adjSync();
-  autoMsg(`Direction ${i + 1} set (facing ${compassOf(p.yaw)}°) and kept as your view. A bit off? Point where it looks... turns it; Adjust view... for tilt and zoom.`);
+  autoMsg(`Direction ${i + 1} set (facing ${compassOf(p.yaw)}°) and kept as your view. A bit off? Point where it looks... turns it; Adjust view... for tilt and zoom.` +
+    (snapDark ? ' Auto Snap was skipped because it is dark there: Snap matches against a daytime aerial photo and rarely locks on at night. The Snap button still works by hand.' : ''));
   if (snapAfter) snapAim({ auto: true });
 }
 $('twPickNone').onclick = () => { pickClose(); pointOpen(true); };
