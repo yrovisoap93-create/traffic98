@@ -6,7 +6,8 @@
 # Fans: plain = Snap as it ships; plus = the wider second try that also tries zoom (the Snap test switch).
 # Usage: python benchsnap.py [--limit N] [--only pick-plain,pick-plus,edge-plus,split-plain] [--missing] [--grp hwy|int] [--out NAME]
 #   --grp: only that group's views; --out: results go to NAME.json / NAME.txt instead of snap-bench
-#   'split' start = the pick with its height by road type (benchhwy.js)
+#   'split' start = the pick with its height by road type (benchhwy.js); 'flip' = the panel's option the other way
+#   along the road at that height. With both split-plain and flip-plain it also says whether Snap tells the two apart.
 #   --missing: keep the views already in snap-bench.json and run only the ones that were skipped (reasons are listed)
 #   -> data/handbench/results/snap-bench.json and snap-bench.txt (also printed)
 import base64, io, json, math, os, sys, tempfile, time, urllib.request
@@ -96,6 +97,7 @@ def main():
         row = {'name': j['name'], 'grp': j['grp'], 'start': {}, 'snap': {}}
         for v in only:
             st, fan = v.split('-')
+            if st not in j: continue   # e.g. no 'flip' option for this camera
             p0 = j[st]; row['start'][st] = px_err(j['hand'], p0)
             t = time.time()
             try: r = snap.run({'W': W, 'H': H, 'top': j['top'], 'frames': [fr], 'aerial': aer, 'aff': aff, 'p': p0, 'plus': fan == 'plus'})
@@ -113,7 +115,7 @@ def main():
         s = [r for r in out if g == 'all' or r['grp'] == g]
         if not s: continue
         lines.append(f"[{g}] {len(s)} views")
-        for st in ('pick', 'edge', 'split'):
+        for st in ('pick', 'edge', 'split', 'flip'):
             x = [r['start'].get(st) for r in s if st in r['start']]
             if x: lines.append(f"  start {st:5s}        median {med(x):4.0f} px; within 20 px {pct(x, 20)}; within 40 px {pct(x, 40)}")
         for v in only:
@@ -121,6 +123,18 @@ def main():
             x = [(r['snap'][v]['px'] if r['snap'][v]['ok'] else r['start'][v.split('-')[0]]) for r in s if v in r['snap']]
             k = sum(1 for r in s if v in r['snap'] and r['snap'][v]['ok']); tt = med([r['snap'][v]['s'] for r in s if v in r['snap']])
             lines.append(f"  snap {v:11s}  median {med(x):4.0f} px; within 20 px {pct(x, 20)}; within 40 px {pct(x, 40)}; sure on {k}/{len(x)}; {tt:.0f} s each")
+    # which way along the road: Snap from the right way (split) and from the other way (flip); does "sure" tell them apart?
+    if 'split-plain' in only and 'flip-plain' in only:
+        for g in ('all', 'int', 'hwy'):
+            s = [r for r in out if (g == 'all' or r['grp'] == g) and 'split-plain' in r['snap'] and 'flip-plain' in r['snap']]
+            if not s: continue
+            ok = bad = 0
+            for r in s:
+                a_, b_ = r['snap']['split-plain'], r['snap']['flip-plain']
+                ai, bi = (a_['inliers'] or 0) if a_['ok'] else -1, (b_['inliers'] or 0) if b_['ok'] else -1
+                if ai > bi: ok += 1
+                elif bi > ai: bad += 1
+            lines.append(f"[{g}] which way: Snap picks the right way on {ok}/{len(s)}, the wrong way on {bad}/{len(s)}, can't tell on {len(s) - ok - bad}/{len(s)}")
     if sk:
         lines.append(f"[skipped] {len(sk)} views")
         for r in sk: lines.append(f"  {r['name']} ({r['grp']}): {r['skipped'][:160]}")
